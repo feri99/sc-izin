@@ -228,6 +228,76 @@ do_status() {
     echo -e "${yellow}════════════════════════════════════════════════════${neutral}"
 }
 
+tanya() {
+    printf "%s" "$1"
+    if [ -t 0 ]; then
+        read -r TANYA_OUT
+    else
+        read -r TANYA_OUT < /dev/tty 2>/dev/null || read -r TANYA_OUT
+    fi
+}
+
+api_with_key() {
+    curl -s --max-time 25 -X POST "$API/api/$1" -H "Content-Type: application/json" -d "$2"
+}
+
+ganti_license() {
+    load_conf
+    local ip newkey resp typ st left days maxbln pilih resp2 st2 i
+    ip=$(internal_ip)
+    echo -e "${yellow}══════════════════ PERBARUI / GANTI LISENSI ══════════════════${neutral}"
+    if [ -n "$KEY" ]; then
+        echo -e " Kunci saat ini: ${KEY:0:8}...${KEY: -4} (Enter = pakai kunci ini)"
+    fi
+    tanya "  Masukkan kunci lisensi: "
+    newkey=$(printf "%s" "$TANYA_OUT" | tr -d '[:space:]' | tr 'a-z' 'A-Z')
+    [ -z "$newkey" ] && newkey="$KEY"
+    if [ -z "$newkey" ]; then echo -e " ${red}Kunci lisensi kosong.${neutral}"; return 1; fi
+    echo -e " ${gray}Membaca lisensi dari server...${neutral}"
+    resp=$(api_with_key check "{\"key\":\"$newkey\",\"ip\":\"$ip\"}")
+    typ=$(echo "$resp" | json_get type); st=$(echo "$resp" | json_get status)
+    left=$(echo "$resp" | json_get limit_left); days=$(echo "$resp" | json_get days_left)
+    if [ -z "$st" ]; then echo -e " ${red}Tidak terhubung ke server lisensi.${neutral}"; return 1; fi
+    if [ "$st" = "invalid" ]; then echo -e " ${red}Kunci lisensi tidak dikenal server.${neutral}"; return 1; fi
+    if [ "$st" = "revoked" ]; then echo -e " ${red}Lisensi ini sudah dicabut.${neutral}"; return 1; fi
+    if [ "$typ" = "unlimited" ]; then
+        if [ "$st" = "not_activated" ]; then
+            resp2=$(api_with_key activate "{\"key\":\"$newkey\",\"ip\":\"$ip\"}")
+            st2=$(echo "$resp2" | json_get status)
+            if [ "$st2" != "active" ]; then echo -e " ${red}Gagal menerapkan lisensi: $st2${neutral}"; return 1; fi
+        fi
+        printf 'KEY=%s\nDRYRUN=%s\n' "$newkey" "${DRYRUN:-0}" > "$CONF"; chmod 600 "$CONF"; KEY="$newkey"
+        do_check
+        echo -e " ${green}Lisensi diterapkan — VPS ini sekarang Unlimited.${neutral}"
+        return 0
+    fi
+    if [ -z "$left" ] || [ "$left" = "null" ] || [ "$left" -lt 1 ] 2>/dev/null; then
+        echo -e " ${red}Limit lisensi ini sudah habis (terpakai semua).${neutral}"; return 1
+    fi
+    maxbln=$left; [ "$maxbln" -gt 12 ] && maxbln=12
+    if [ "$st" = "active" ] || [ "$st" = "expiring" ]; then
+        echo -e " VPS ini terikat di lisensi tersebut (sisa $days hari). Sisa limit: $left"
+    else
+        echo -e " VPS ini belum terikat di lisensi tersebut. Sisa limit: $left"
+    fi
+    echo -e " Pilih masa berlaku yang ditambahkan (1 limit = 1 bulan):"
+    i=1; while [ $i -le $maxbln ]; do echo -e "  ${green}[$i]${neutral} $i bulan ($((i*30)) hari)"; i=$((i+1)); done
+    tanya "  Pilihan (1-$maxbln): "
+    pilih="$TANYA_OUT"
+    case "$pilih" in ''|*[!0-9]*) echo -e " ${red}Pilihan tidak valid.${neutral}"; return 1;; esac
+    if [ "$pilih" -lt 1 ] || [ "$pilih" -gt "$maxbln" ]; then echo -e " ${red}Pilihan di luar jangkauan.${neutral}"; return 1; fi
+    resp2=$(api_with_key extend "{\"key\":\"$newkey\",\"ip\":\"$ip\",\"months\":$pilih}")
+    st2=$(echo "$resp2" | json_get status)
+    if [ "$st2" = "active" ] || [ "$st2" = "expiring" ]; then
+        printf 'KEY=%s\nDRYRUN=%s\n' "$newkey" "${DRYRUN:-0}" > "$CONF"; chmod 600 "$CONF"; KEY="$newkey"
+        do_check
+        echo -e " ${green}Berhasil: +$((pilih*30)) hari. Sisa limit sekarang: $(echo "$resp2" | json_get limit_left)${neutral}"
+        return 0
+    fi
+    echo -e " ${red}Gagal perbarui: $st2${neutral}"
+    return 1
+}
+
 load_conf
 case "${1:-}" in
     ip) internal_ip ;;
@@ -238,6 +308,7 @@ case "${1:-}" in
         echo "$resp"
         do_check
         ;;
+    ganti) ganti_license ;;
     renew)
         ip=$(internal_ip)
         resp=$(api_check extend "$ip")

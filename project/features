@@ -754,7 +754,7 @@ license_menu() {
         clear
         echo -e "${orange}══════════════════ LISENSI & BACKUP SERVER ══════════════════${neutral}"
         echo -e " ${green}[1]${neutral} Status Lisensi"
-        echo -e " ${green}[2]${neutral} Perbarui Lisensi (cek ulang ke server)"
+        echo -e " ${green}[2]${neutral} Perbarui / Ganti Lisensi"
         echo -e " ${green}[3]${neutral} Backup Data Akun ke Server"
         echo -e " ${green}[4]${neutral} Restore Data Akun dari Server"
         echo -e " ${red}[x]${neutral} Kembali"
@@ -762,7 +762,7 @@ license_menu() {
         read -p " Pilih menu: " lpil
         case $lpil in
             1) fst-license status; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
-            2) fst-license check; fst-license status; echo -e ""; read -p " Tambah 30 hari memakai 1 limit lisensi? (y/n): " ans; [[ $ans =~ ^[Yy]$ ]] && fst-license renew; fst-license status; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
+            2) fst-license ganti; echo -e ""; fst-license status; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
             3) fst-license backup; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
             4) echo -e "${yellow}Restore akan menimpa data akun saat ini.${neutral}"; read -p " Lanjutkan restore? (y/n): " ans; [[ $ans =~ ^[Yy]$ ]] && fst-license restore; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
             x|X) return ;;
