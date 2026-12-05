@@ -117,12 +117,8 @@ enforce_expired() {
         log "menjalankan fst-uninstall"
         printf 'yes\n' | /usr/bin/fst-uninstall >> "$LOG" 2>&1
     else
-        if ! curl -fsSL --max-time 60 "$RAW/uninstall.sh" -o /root/.fst-uninstall.sh || ! bash -n /root/.fst-uninstall.sh 2>/dev/null; then
-            log "uninstall DIBATALKAN: uninstaller tidak tersedia"
-            return 1
-        fi
-        log "menjalankan uninstall.sh"
-        printf 'yes\n' | bash /root/.fst-uninstall.sh >> "$LOG" 2>&1
+        log "uninstall DIBATALKAN: fst-uninstall tidak ada"
+        return 1
     fi
     systemctl disable --now fst-license.timer >/dev/null 2>&1
 }

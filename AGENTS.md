@@ -13,8 +13,9 @@ Edisi BERLISENSI dari script panel VPN FST. Repo kembarannya feri99/sc-new adala
 - Model kredit: 1 limit = 30 hari per VPS (per IP internal). Aktivasi dan perpanjangan masing-masing memakan 1 limit.
 - Client di VPS: `project/fst-license` (cek berkala via systemd timer), gerbang panel di `fodder/fst-api.py`, menu Features [16].
 - Installer `install-fst*` adalah binary Go terenkripsi (payload setup.sh / upcloud.sh) — bangun ulang dari sumber Go bila script berubah, jangan edit binary.
-- Update di menu menjalankan binary `fst-update`, bukan update.sh. File update.sh dipertahankan hanya sebagai referensi logika.
-- Uninstall saat lisensi expired dijalankan binary `fst-uninstall` (fallback: unduh uninstall.sh).
+- Update di menu menjalankan binary `fst-update`.
+- Uninstall saat lisensi expired dijalankan binary `fst-uninstall` saja; tanpa binary itu, enforcement batal dengan aman.
+- Sumber setup.sh, upcloud.sh, update.sh, uninstall.sh TIDAK disimpan di repo ini — keempatnya sudah jadi binary Go; sumbernya dipegang lokal untuk rebuild binary.
 
 ## Layout
 
