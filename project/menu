@@ -222,6 +222,15 @@ display_menu() {
     isp_info=$(curl -s "http://ip-api.com/line?fields=org,isp" 2>/dev/null | awk 'NF{print; exit}' | head -c25)
     ip_info=$(curl -s ipv4.icanhazip.com 2>/dev/null || echo "Unable to detect")
     domain_info=$(head -n1 /etc/xray/domain 2>/dev/null | head -c25)
+    lic_info="-"
+    if [ -f /etc/fst-license-state ]; then
+        _lst=$(grep '^STATUS=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        _lty=$(grep '^TYPE=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        _ldy=$(grep '^DAYS_LEFT=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        if [ "$_lty" = "unlimited" ]; then lic_info="Unlimited"
+        elif [ "$_lst" = "active" ] || [ "$_lst" = "expiring" ]; then lic_info="Sisa ${_ldy} hari"
+        elif [ -n "$_lst" ]; then lic_info="Tidak aktif"; fi
+    fi
     echo -e "${green}║${neutral}$(padto 71 "    ${white}SISTEM    : ${os_name}${neutral}")${green}║${neutral}"
     echo -e "${green}║${neutral}$(padto 71 "    ${white}RAM       : ${ram_info}${neutral}")${green}║${neutral}"
     echo -e "${green}║${neutral}$(padto 71 "    ${white}UPTIME    : ${uptime_info}${neutral}")${green}║${neutral}"
@@ -229,6 +238,7 @@ display_menu() {
     echo -e "${green}║${neutral}$(padto 71 "    ${white}ISP       : ${isp_info}${neutral}")${green}║${neutral}"
     echo -e "${green}║${neutral}$(padto 71 "    ${white}IP PUBLIK : ${ip_info}${neutral}")${green}║${neutral}"
     echo -e "${green}║${neutral}$(padto 71 "    ${white}DOMAIN    : ${domain_info}${neutral}")${green}║${neutral}"
+    echo -e "${green}║${neutral}$(padto 71 "    ${white}LISENSI   : ${lic_info}${neutral}")${green}║${neutral}"
     echo -e "${green}╚═══════════════════════════════════════════════════════════════════════╝${neutral}"
     echo -e ""
 
@@ -529,11 +539,27 @@ def tampil():
             "TROJAN": hitung_db("/etc/xray/trojan/.trojan.db"),
             "SS": hitung_db("/etc/xray/shadowsocks/.shadowsocks.db"),
         }
+    lic = "-"
+    try:
+        _st = {}
+        with open("/etc/fst-license-state") as _fh:
+            for _line in _fh:
+                if "=" in _line:
+                    _k, _v = _line.strip().split("=", 1)
+                    _st[_k] = _v
+        if _st.get("TYPE") == "unlimited":
+            lic = "Unlimited"
+        elif _st.get("STATUS") in ("active", "expiring"):
+            lic = "Sisa " + _st.get("DAYS_LEFT", "-") + " hari"
+        elif _st.get("STATUS"):
+            lic = "Tidak aktif"
+    except Exception:
+        pass
     info = Table(show_header=False, box=None, padding=(0, 2))
     info.add_column(style="bold white")
     info.add_column()
     for k, v in [("SISTEM", os_name), ("RAM", ram), ("UPTIME", uptime), ("CPU CORE", cpu),
-                 ("ISP", isp), ("IP PUBLIK", ip), ("DOMAIN", domain)]:
+                 ("ISP", isp), ("IP PUBLIK", ip), ("DOMAIN", domain), ("LISENSI", lic)]:
         info.add_row(k, v)
     console.print(Panel(info, title="[bold]INFORMASI SISTEM[/]", border_style="green"))
 
@@ -715,6 +741,15 @@ kumpul_info() {
     ISP_INFO=$(curl -s "http://ip-api.com/line?fields=org,isp" 2>/dev/null | awk 'NF{print; exit}' | head -c25)
     IP_INFO=$(curl -s ipv4.icanhazip.com 2>/dev/null || echo "Unable to detect")
     DOMAIN_INFO=$(head -n1 /etc/xray/domain 2>/dev/null | head -c25)
+    LIC_INFO="-"
+    if [ -f /etc/fst-license-state ]; then
+        _lst=$(grep '^STATUS=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        _lty=$(grep '^TYPE=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        _ldy=$(grep '^DAYS_LEFT=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        if [ "$_lty" = "unlimited" ]; then LIC_INFO="Unlimited"
+        elif [ "$_lst" = "active" ] || [ "$_lst" = "expiring" ]; then LIC_INFO="Sisa ${_ldy} hari"
+        elif [ -n "$_lst" ]; then LIC_INFO="Tidak aktif"; fi
+    fi
     ST_NGINX=$(st nginx); ST_SSH=$(st ssh); ST_DB=$(st dropbear)
     ST_HA=$(st haproxy); ST_XRAY=$(st vmess@config); ST_PANEL=$(st fst-api)
     A_SSH=$(cnt /etc/ssh/.ssh.db)
@@ -763,6 +798,7 @@ SISTEM : $OS_NAME
 RAM    : $RAM_INFO      UPTIME: $UPTIME_INFO
 CPU    : $CPU_INFO      ISP   : $ISP_INFO
 IP     : $IP_INFO       DOMAIN: $DOMAIN_INFO
+LISENSI: $LIC_INFO
 Bot Token: $BOT_ST      Chat ID: $CHAT_ST
 
 STATUS : NGINX $ST_NGINX | SSH $ST_SSH | DROPBEAR $ST_DB
@@ -850,6 +886,15 @@ kumpul_info() {
     ISP_INFO=$(curl -s "http://ip-api.com/line?fields=org,isp" 2>/dev/null | awk 'NF{print; exit}' | head -c25)
     IP_INFO=$(curl -s ipv4.icanhazip.com 2>/dev/null || echo "Unable to detect")
     DOMAIN_INFO=$(head -n1 /etc/xray/domain 2>/dev/null | head -c25)
+    LIC_INFO="-"
+    if [ -f /etc/fst-license-state ]; then
+        _lst=$(grep '^STATUS=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        _lty=$(grep '^TYPE=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        _ldy=$(grep '^DAYS_LEFT=' /etc/fst-license-state 2>/dev/null | cut -d= -f2)
+        if [ "$_lty" = "unlimited" ]; then LIC_INFO="Unlimited"
+        elif [ "$_lst" = "active" ] || [ "$_lst" = "expiring" ]; then LIC_INFO="Sisa ${_ldy} hari"
+        elif [ -n "$_lst" ]; then LIC_INFO="Tidak aktif"; fi
+    fi
     ST_NGINX=$(st nginx); ST_SSH=$(st ssh); ST_DB=$(st dropbear)
     ST_HA=$(st haproxy); ST_XRAY=$(st vmess@config); ST_PANEL=$(st fst-api)
     A_SSH=$(cnt /etc/ssh/.ssh.db)
@@ -899,7 +944,8 @@ while true; do
         "CPU    : $CPU_INFO" \
         "ISP    : $ISP_INFO" \
         "IP     : $IP_INFO" \
-        "DOMAIN : $DOMAIN_INFO"
+        "DOMAIN : $DOMAIN_INFO" \
+        "LISENSI : $LIC_INFO"
     gum style --border double --padding "0 2" --border-foreground "$ORANGE" \
         "NOTIFIKASI TELEGRAM" \
         "BOT Token : $BOT_ST    CHAT ID : $CHAT_ST"
@@ -1026,6 +1072,14 @@ function infoSistem(&$spin) {
         $f = fopen("/etc/xray/domain", "r"); $d = trim((string) fgets($f)); fclose($f);
         return substr($d, 0, 25);
     };
+    $langkah["lic"] = function() {
+        $st = @file_get_contents("/etc/fst-license-state");
+        if ($st === false) return "-";
+        if (preg_match('/^TYPE=unlimited/m', $st)) return "Unlimited";
+        if (preg_match('/^STATUS=(?:active|expiring)/m', $st) && preg_match('/^DAYS_LEFT=(\d+)/m', $st, $mm)) return "Sisa " . $mm[1] . " hari";
+        if (preg_match('/^STATUS=\w+/m', $st)) return "Tidak aktif";
+        return "-";
+    };
     $hasil = []; $i = 0;
     foreach ($langkah as $k => $fn) {
         echo "\r" . Y . $frames[$i++ % count($frames)] . N . " Memuat informasi sistem...   ";
@@ -1119,6 +1173,7 @@ while (true) {
         "    ISP       : " . $info["isp"],
         "    IP PUBLIK : " . $info["ip"],
         "    DOMAIN    : " . $info["domain"],
+        "    LISENSI   : " . $info["lic"],
     ], G);
     $tok = !empty($v["bot_token"]) ? G . "Aktif" . N : R . "Tidak Aktif" . N;
     $cid = !empty($v["telegram_id"]) ? G . "Aktif" . N : R . "Tidak Aktif" . N;

@@ -68,7 +68,7 @@ do_backup() {
     rm -rf "$stage"
     mkdir -p "$stage/data"
     local items=("/etc/xray/vmess" "/etc/xray/vless" "/etc/xray/trojan" "/etc/xray/shadowsocks"
-                 "/etc/ssh" "/etc/passwd" "/etc/group" "/etc/shadow" "/etc/gshadow" "/etc/banner.txt")
+                 "/etc/xray/domain" "/etc/ssh" "/etc/passwd" "/etc/group" "/etc/shadow" "/etc/gshadow" "/etc/banner.txt")
     local f
     for f in "${items[@]}"; do
         cp -r "$f" "$stage/data/" >/dev/null 2>&1
@@ -153,6 +153,12 @@ do_check() {
     lim=$(echo "$resp" | json_get limit_total)
     usd=$(echo "$resp" | json_get limit_used)
     left=$(echo "$resp" | json_get limit_left)
+    ck=$(echo "$resp" | json_get current_key)
+    if [ -n "$ck" ] && [ "$ck" != "$KEY" ]; then
+        sed -i "s/^KEY=.*/KEY=$ck/" "$CONF" 2>/dev/null
+        KEY="$ck"
+        log "kunci lisensi diperbarui otomatis dari server"
+    fi
     state_set STATUS "$status"
     state_set DAYS_LEFT "$days"
     state_set EXPIRES_AT "$exp"

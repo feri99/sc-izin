@@ -132,7 +132,7 @@ def json_response(data, status=200):
 
 LICENSE_STATE_FILE = "/etc/fst-license-state"
 LICENSE_BLOCKED = {"expired", "revoked", "limit_full", "bound_other", "invalid"}
-LICENSE_OPEN_PATHS = {"/license", "/login", "/logout", "/api/license", "/api/license/check", "/api/license/setkey"}
+LICENSE_OPEN_PATHS = {"/license", "/login", "/logout", "/api/license", "/api/license/check"}
 
 
 def license_state():
@@ -335,14 +335,12 @@ LICENSE_PAGE = r'''<!DOCTYPE html>
   <div class="baris"><span>Sisa waktu</span><b>{{days}} hari</b></div>
   <div class="baris"><span>Limit lisensi</span><b>{{used}} dari {{limit}} terpakai</b></div>
   <div class="baris"><span>Berakhir</span><b>{{expires}}</b></div>
-  <p>Kalau lisensi sudah diperpanjang, tekan Cek Ulang agar panel terbuka lagi. Punya kunci baru? Masukkan di bawah lalu tekan Ganti Kunci. Data akun tetap aman — backup otomatis dibuat ke server sebelum layanan berhenti.</p>
+  <p>Kalau lisensi sudah diperpanjang, tekan Cek Ulang agar panel terbuka lagi. Kunci lisensi dikelola admin dari panel lisensi — VPS mengambil kunci baru otomatis saat cek berikutnya. Data akun tetap aman — backup otomatis dibuat ke server sebelum layanan berhenti.</p>
   <div id="aksi" style="display:none">
     <button onclick="cekUlang()">Cek Ulang Lisensi</button>
-    <input id="kunci" placeholder="Kunci lisensi baru (FST-....)">
-    <button class="abu" onclick="gantiKunci()">Ganti Kunci</button>
     <div id="pesan"></div>
   </div>
-  <p id="masuk">Silakan <a href="/login">masuk sebagai admin</a> untuk cek ulang atau ganti kunci.</p>
+  <p id="masuk">Silakan <a href="/login">masuk sebagai admin</a> untuk cek ulang status lisensi.</p>
 </div>
 <script>
 var CSRF = "{{csrf}}";
@@ -358,16 +356,6 @@ async function cekUlang() {
   var d = await r.json();
   if (d.STATUS === 'active' || d.STATUS === 'expiring') { location.href = '/dashboard'; }
   else { p.textContent = 'Status masih: ' + (d.STATUS || 'tidak dikenal'); }
-}
-async function gantiKunci() {
-  var p = document.getElementById('pesan');
-  var k = document.getElementById('kunci').value.trim();
-  if (!k) { p.textContent = 'Isi kunci dulu.'; return; }
-  p.textContent = 'Mengaktifkan kunci baru...';
-  var r = await fetch('/api/license/setkey', { method: 'POST', headers: hdr(), body: JSON.stringify({ key: k }) });
-  var d = await r.json();
-  if (d.STATUS === 'active' || d.STATUS === 'expiring') { location.href = '/dashboard'; }
-  else { p.textContent = 'Hasil: ' + (d.error || d.STATUS || 'gagal'); }
 }
 </script>
 </body>
@@ -404,18 +392,6 @@ def api_license_check():
     if not require_auth(mutation=True):
         return json_response({"error": "Unauthorized"}, 401)
     run_cmd(["/usr/bin/fst-license", "check"])
-    return json_response(license_state())
-
-
-@app.route(PREFIX + "/api/license/setkey", method="POST")
-def api_license_setkey():
-    if not require_auth(mutation=True):
-        return json_response({"error": "Unauthorized"}, 401)
-    data = request_data()
-    key = (data.get("key") or "").strip().upper()
-    if not re.fullmatch(r"[A-Z0-9-]{8,64}", key):
-        return json_response({"error": "Format kunci tidak valid"}, 400)
-    run_cmd(["/usr/bin/fst-license", "setkey", key])
     return json_response(license_state())
 
 
