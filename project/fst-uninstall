@@ -14,8 +14,22 @@ case " $* " in
     *" --dry-run "*) exec "$REAL" "$@" ;;
 esac
 
-ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
+ip_iface=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
+# Verifikasi memakai IP keluar (publik), bukan IP internal.
+ip_out=$(curl -4 -s --max-time 6 https://ipv4.icanhazip.com 2>/dev/null | tr -d '[:space:]')
+echo "$ip_out" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || ip_out=""
+ip="${ip_out:-$ip_iface}"
 resp=$(curl -s --max-time 15 -X POST "$API/api/iplookup" -H "Content-Type: application/json" -d "{\"ip\":\"$ip\"}" 2>/dev/null)
+
+# Pengaman transisi: IP keluar belum terdaftar tapi IP interface
+# terdaftar -> nilai dari IP interface (instalasi lama).
+if echo "$resp" | grep -q '"registered":false' && [ "$ip" != "$ip_iface" ] && [ -n "$ip_iface" ]; then
+    resp2=$(curl -s --max-time 15 -X POST "$API/api/iplookup" -H "Content-Type: application/json" -d "{\"ip\":\"$ip_iface\"}" 2>/dev/null)
+    if echo "$resp2" | grep -q '"registered":true'; then
+        resp="$resp2"
+        ip="$ip_iface"
+    fi
+fi
 
 batal() {
     echo "Uninstall DIBATALKAN: $1"
