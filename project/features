@@ -260,6 +260,21 @@ read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali ke menu utama"
 return
 }
 
+ip_itu_cloudflare() {
+    # Benar bila IP termasuk rentang resmi Cloudflare (domain ber-proxy).
+    python3 - "$1" <<'PYEOF2' 2>/dev/null
+import sys, ipaddress
+try:
+    ip = ipaddress.ip_address(sys.argv[1])
+except Exception:
+    sys.exit(1)
+for r in ["173.245.48.0/20","103.21.244.0/22","103.22.200.0/22","103.31.4.0/22","141.101.64.0/18","108.162.192.0/18","190.93.240.0/20","188.114.96.0/20","197.234.240.0/22","198.41.128.0/17","162.158.0.0/15","104.16.0.0/13","104.24.0.0/14","172.64.0.0/13","131.0.72.0/22"]:
+    if ip in ipaddress.ip_network(r):
+        sys.exit(0)
+sys.exit(1)
+PYEOF2
+}
+
 change_domain() {
 clear
 echo -e "${orange}╔═══════════════════════════════════════════════════════════════════════╗${neutral}"
@@ -307,7 +322,9 @@ systemctl stop haproxy >/dev/null 2>&1
 server_ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
 [ -z "$server_ip" ] && server_ip=$(curl -s --connect-timeout 8 https://ipv4.icanhazip.com)
 domain_ip=$(getent ahosts $new_domain | awk '{print $1}' | grep -m1 -E '^[0-9]+\.[0-9]+\.' || getent ahosts $new_domain | awk '{print $1}' | head -n 1)
-if [ "$server_ip" != "$domain_ip" ]; then
+if [ "$server_ip" != "$domain_ip" ] && ip_itu_cloudflare "$domain_ip"; then
+echo -e "  ${yellow}Domain terdeteksi di belakang proxy Cloudflare (mengarah ke $domain_ip) - pemeriksaan IP dilewati, lanjut.${neutral}"
+elif [ "$server_ip" != "$domain_ip" ]; then
 echo -e ""
 echo -e "  ${red}Error: Domain $new_domain mengarah ke ${domain_ip:-tidak-terdeteksi}, sedangkan IPv4 server ini ${server_ip:-tidak-terdeteksi}${neutral}"
 echo -e "  ${yellow}Pastikan A record domain menunjuk ke IPv4 server & proxy Cloudflare mati (DNS only) saat ganti domain.${neutral}"
