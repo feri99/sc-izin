@@ -14,12 +14,7 @@ CONF="/etc/fst-license.conf"
 STATE="/etc/fst-license-state"
 MODE="${1:-}"
 
-ip_iface=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
-# Lookup server luar memakai IP keluar (publik), bukan IP internal -
-# di belakang NAT / VPN gateway keduanya bisa beda.
-ip_out=$(curl -4 -s --max-time 6 https://ipv4.icanhazip.com 2>/dev/null | tr -d '[:space:]')
-echo "$ip_out" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || ip_out=""
-ip="${FST_IPCHECK_IP:-${ip_out:-$ip_iface}}"
+ip="${FST_IPCHECK_IP:-$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)}"
 
 state_status=$(grep '^STATUS=' "$STATE" 2>/dev/null | head -1 | cut -d= -f2)
 
@@ -86,16 +81,6 @@ fi
 
 resp=$(curl -s --max-time 10 -X POST "$API/api/iplookup" -H "Content-Type: application/json" -d "{\"ip\":\"$ip\"}" 2>/dev/null)
 
-# Pengaman transisi: IP keluar belum terdaftar tapi IP interface
-# terdaftar -> nilai dari IP interface (instalasi lama yang terikat
-# di IP interface). Tanpa ini kunci VPS lama bisa terhapus keliru.
-if [ -z "${FST_IPCHECK_IP:-}" ] && [ "$ip" != "$ip_iface" ] && [ -n "$ip_iface" ] && echo "$resp" | grep -q '"registered":false'; then
-    resp2=$(curl -s --max-time 10 -X POST "$API/api/iplookup" -H "Content-Type: application/json" -d "{\"ip\":\"$ip_iface\"}" 2>/dev/null)
-    if echo "$resp2" | grep -q '"registered":true'; then
-        ip="$ip_iface"
-        resp="$resp2"
-    fi
-fi
 
 if echo "$resp" | grep -q '"registered":false'; then
     kosongkan_kunci
