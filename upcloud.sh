@@ -184,16 +184,21 @@ if [ -z "$SC_VPN_DETACHED" ] && [ -t 0 ]; then
     lic_key=""
     lic_skip=0
     lk_status=""
+    ( while :; do for c in '|' '/' '-' '\\'; do printf '\r  %s Memeriksa lisensi VPS...' "$c"; sleep 0.12; done; done ) &
+    lic_spin=$!
     lk=$(curl -s --max-time 25 -X POST https://ip.vstore.tech/api/iplookup -H "Content-Type: application/json" -d "{\"ip\":\"$lic_ip\"}")
+    kill $lic_spin 2>/dev/null; wait $lic_spin 2>/dev/null
+    printf '\r\033[2K'
+
     if echo "$lk" | grep -q '"registered":true'; then
         lk_status=$(echo "$lk" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
         lk_type=$(echo "$lk" | grep -o '"type":"[^"]*"' | head -1 | cut -d'"' -f4)
         if [ "$lk_type" = "unlimited" ] || [ "$lk_status" = "active" ] || [ "$lk_status" = "expiring" ]; then
             lic_key=$(echo "$lk" | grep -o '"key":"[^"]*"' | head -1 | cut -d'"' -f4)
-            echo -e "${green}IP VPS sudah terdaftar, lisensi aktif — verifikasi lisensi dilewati.${neutral}"
+            echo -e "  ${green}✓${neutral} IP VPS sudah terdaftar, lisensi aktif — verifikasi lisensi dilewati."
             lic_skip=1
         elif [ "$lk_status" = "expired" ]; then
-            echo -e "${yellow}Masa berlaku lisensi VPS ini sudah habis — masukkan lisensi untuk memperbarui.${neutral}"
+            echo -e "  ${yellow}!${neutral} Masa berlaku lisensi VPS ini sudah habis — masukkan lisensi untuk memperbarui."
         fi
     fi
     if [ "$lic_skip" != "1" ]; then
@@ -216,7 +221,7 @@ if [ -z "$SC_VPN_DETACHED" ] && [ -t 0 ]; then
             echo -e "${red}Lisensi tidak bisa dipakai di VPS ini (status: ${lic_status:-tidak terhubung}). Instalasi dibatalkan.${neutral}"
             exit 1
         fi
-        echo -e "${green}Lisensi diterima. Melanjutkan instalasi...${neutral}"
+        echo -e "  ${green}✓${neutral} Lisensi diterima. Melanjutkan instalasi..."
     fi
     if [ -n "$lic_key" ]; then
         printf 'KEY=%s\nDRYRUN=0\n' "$lic_key" > /etc/fst-license.conf
