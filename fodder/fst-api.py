@@ -332,8 +332,8 @@ LICENSE_PAGE = r'''<!DOCTYPE html>
   <h1>Status <span>Lisensi</span></h1>
   <div class="sub">Panel dibatasi mengikuti status lisensi server ini.</div>
   <div class="baris"><span>Status</span><b class="{{warna}}">{{status}}</b></div>
-  <div class="baris"><span>Sisa waktu</span><b>{{days}} hari</b></div>
-  <div class="baris"><span>Limit lisensi</span><b>{{used}} dari {{limit}} terpakai</b></div>
+  <div class="baris"><span>Sisa waktu</span><b>{{days}}</b></div>
+  <div class="baris"><span>Limit lisensi</span><b>{{limit_txt}}</b></div>
   <div class="baris"><span>Berakhir</span><b>{{expires}}</b></div>
   <p>Kalau lisensi sudah diperpanjang, tekan Cek Ulang agar panel terbuka lagi. Kunci lisensi dikelola admin dari panel lisensi — VPS mengambil kunci baru otomatis saat cek berikutnya. Data akun tetap aman — backup otomatis dibuat ke server sebelum layanan berhenti.</p>
   <div id="aksi" style="display:none">
@@ -375,9 +375,11 @@ def license_page():
         exp_txt = datetime.datetime.fromtimestamp(int(exp)).strftime("%d-%m-%Y %H:%M") if exp else "-"
     except (ValueError, TypeError):
         exp_txt = "-"
+    if st.get("TYPE") == "unlimited":
+        exp_txt = "Unlimited"
     return template(LICENSE_PAGE, prefix=PREFIX, csrf=csrf, status=status, warna=warna,
-                    days=st.get("DAYS_LEFT", "-"), used=st.get("LIMIT_USED", "-"),
-                    limit=st.get("LIMIT_TOTAL", "-"), expires=exp_txt)
+                    days=("Unlimited" if st.get("TYPE") == "unlimited" else (st.get("DAYS_LEFT", "-") + " hari")),
+                    limit_txt=("Unlimited" if st.get("TYPE") == "unlimited" else (st.get("LIMIT_USED", "-") + " dari " + st.get("LIMIT_TOTAL", "-") + " terpakai")), expires=exp_txt)
 
 
 @app.route(PREFIX + "/api/license", method=["GET", "POST"])

@@ -209,7 +209,7 @@ do_status() {
         echo -e " Limit Lisensi : terpakai $usd dari $lim (sisa $left)"
     fi
     case "$st" in
-        active)   echo -e " Status        : ${green}AKTIF${neutral} (sisa $days hari)" ;;
+        active)   if [ "$typ" = "unlimited" ]; then echo -e " Status        : ${green}AKTIF${neutral} (Unlimited)"; else echo -e " Status        : ${green}AKTIF${neutral} (sisa $days hari)"; fi ;;
         expiring) echo -e " Status        : ${yellow}SEGERA EXPIRED${neutral} (sisa $days hari — perbarui lisensi)" ;;
         expired)  echo -e " Status        : ${red}EXPIRED${neutral} (dalam masa tenggang)" ;;
         revoked)  echo -e " Status        : ${red}DICABUT${neutral}" ;;
@@ -220,7 +220,9 @@ do_status() {
         nokey)    echo -e " Status        : ${red}KUNCI BELUM DIISI${neutral}" ;;
         *)        echo -e " Status        : ${gray}belum pernah dicek${neutral}" ;;
     esac
-    if [ -n "$exp" ] && [ "$exp" != "0" ]; then
+    if [ "$typ" = "unlimited" ]; then
+        echo -e " Berakhir      : Unlimited"
+    elif [ -n "$exp" ] && [ "$exp" != "0" ]; then
         echo -e " Berakhir      : $(date -d "@$exp" '+%d-%m-%Y %H:%M')"
     fi
     echo -e "${yellow}════════════════════════════════════════════════════${neutral}"
