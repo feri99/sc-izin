@@ -1,5 +1,52 @@
 #!/bin/bash
 
+# Gerbang IP: cek live ke server lisensi. IP tidak terdaftar -> peringatan
+# tampil, lalu gerbang lisensi di bawah membuka menu lisensi (bisa ganti kunci).
+if [ -x /usr/bin/fst-ipcheck ]; then /usr/bin/fst-ipcheck --ip-only; fi
+# === Gerbang lisensi terminal ===
+# Menu hanya terbuka bila lisensi aktif. Status dibaca dari state lokal
+# (menu diizinkan memakai file hasil check). Bila tidak aktif, yang bisa
+# diakses hanya menu lisensi mini di bawah ini.
+_fst_gate_st=$(grep '^STATUS=' /etc/fst-license-state 2>/dev/null | head -1 | cut -d= -f2)
+if [ "$_fst_gate_st" != "active" ] && [ "$_fst_gate_st" != "expiring" ]; then
+    if [ ! -t 0 ]; then
+        echo "Lisensi tidak aktif (status: ${_fst_gate_st:-tidak ada}). Menu dikunci."
+        exit 1
+    fi
+    while true; do
+        clear
+        echo -e "\e[38;5;196m╔══════════════════════════════════════════════════════════╗\e[0m"
+        echo -e "\e[38;5;196m║                 LISENSI TIDAK AKTIF                      ║\e[0m"
+        echo -e "\e[38;5;196m╚══════════════════════════════════════════════════════════╝\e[0m"
+        echo -e " Status lisensi: \e[38;5;196m${_fst_gate_st:-belum pernah dicek}\e[0m"
+        echo -e " Menu dikunci. Selesaikan lisensi dulu lewat menu di bawah ini."
+        echo -e ""
+        echo -e " [1] Status Lisensi"
+        echo -e " [2] Aktivasi / Ganti Lisensi"
+        echo -e " [3] Cek Ulang ke Server"
+        echo -e " [0] Keluar"
+        echo -e ""
+        read -p " Pilih menu: " _fst_pil
+        case "$_fst_pil" in
+            1) fst-license status; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
+            2) fst-license ganti
+               _fst_gate_st=$(grep '^STATUS=' /etc/fst-license-state 2>/dev/null | head -1 | cut -d= -f2)
+               if [ "$_fst_gate_st" = "active" ] || [ "$_fst_gate_st" = "expiring" ]; then break; fi ;;
+            3) fst-license check; fst-license status
+               _fst_gate_st=$(grep '^STATUS=' /etc/fst-license-state 2>/dev/null | head -1 | cut -d= -f2)
+               if [ "$_fst_gate_st" = "active" ] || [ "$_fst_gate_st" = "expiring" ]; then break; fi
+               read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali" ;;
+            0) exit 0 ;;
+            *) echo "Pilihan tidak dikenal."; sleep 1 ;;
+        esac
+    done
+fi
+unset _fst_gate_st _fst_pil
+# === Akhir gerbang lisensi ===
+# Hasil cek sesi ini dipercaya menu-menu turunan (30 menit, lihat fst-ipcheck).
+export FST_IP_OK_TS=$(date +%s)
+
+
 
 # Colors
 green="\e[38;5;87m"

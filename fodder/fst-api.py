@@ -131,7 +131,7 @@ def json_response(data, status=200):
 
 
 LICENSE_STATE_FILE = "/etc/fst-license-state"
-LICENSE_BLOCKED = {"expired", "revoked", "limit_full", "bound_other", "invalid"}
+LICENSE_ACTIVE = {"active", "expiring"}
 LICENSE_OPEN_PATHS = {"/license", "/login", "/logout", "/api/license", "/api/license/check"}
 
 
@@ -149,7 +149,10 @@ def license_state():
 
 
 def license_blocked():
-    return license_state().get("STATUS", "") in LICENSE_BLOCKED
+    # Whitelist: panel hanya terbuka bila status lisensi benar-benar aktif.
+    # Status lain (expired, revoked, limit_full, bound_other, invalid,
+    # not_activated, atau state kosong) selalu mengunci panel.
+    return license_state().get("STATUS", "") not in LICENSE_ACTIVE
 
 
 class LicenseGate:

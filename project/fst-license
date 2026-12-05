@@ -66,14 +66,34 @@ do_backup() {
     local ip="$1" stage tarball code
     stage="/root/.fst-backup"
     rm -rf "$stage"
-    mkdir -p "$stage/data"
-    local items=("/etc/xray/vmess" "/etc/xray/vless" "/etc/xray/trojan" "/etc/xray/shadowsocks"
-                 "/etc/xray/domain" "/etc/ssh" "/etc/passwd" "/etc/group" "/etc/shadow" "/etc/gshadow" "/etc/banner.txt")
-    local f
-    for f in "${items[@]}"; do
-        cp -r "$f" "$stage/data/" >/dev/null 2>&1
+    mkdir -p "$stage/data/xray"
+    # Format v2: AKUN SAJA - tanpa config.json server, tanpa log, tanpa
+    # folder /etc/ssh dan file sistem utuh. Yang disimpan: file .db dan
+    # file per-akun tiap protokol + db SSH dan baris akun user VPN.
+    echo "2" > "$stage/data/FORMAT-V2"
+    local p f u
+    for p in vmess vless trojan shadowsocks; do
+        [ -d "/etc/xray/$p" ] || continue
+        mkdir -p "$stage/data/xray/$p"
+        for f in "/etc/xray/$p"/* "/etc/xray/$p"/.[!.]*; do
+            [ -f "$f" ] || continue
+            case "$(basename "$f")" in
+                config.json|*.log) continue ;;
+            esac
+            cp "$f" "$stage/data/xray/$p/" >/dev/null 2>&1
+        done
     done
-    cp /etc/xray/*.log "$stage/data/" >/dev/null 2>&1
+    if [ -f /etc/ssh/.ssh.db ]; then
+        cp /etc/ssh/.ssh.db "$stage/data/ssh.db"
+        : > "$stage/data/ssh.passwd"
+        : > "$stage/data/ssh.shadow"
+        : > "$stage/data/ssh.group"
+        for u in $(awk '$1=="###"{print $2}' /etc/ssh/.ssh.db); do
+            grep "^$u:" /etc/passwd >> "$stage/data/ssh.passwd" 2>/dev/null
+            grep "^$u:" /etc/shadow >> "$stage/data/ssh.shadow" 2>/dev/null
+            grep "^$u:" /etc/group >> "$stage/data/ssh.group" 2>/dev/null
+        done
+    fi
     tarball="/root/.fst-backup.tar.gz"
     tar -czf "$tarball" -C "$stage" data 2>/dev/null
     rm -rf "$stage"
@@ -90,15 +110,143 @@ do_backup() {
     return 1
 }
 
+bangun_clients() {
+    # $1=protokol $2=config.json $3=file .db
+    # Clients di config dibangun ulang dari .db: blok akun lama dibersihkan,
+    # lalu akun .db disisipkan di penanda config - persis cara add* bekerja.
+    local proto="$1" cfg="$2" db="$3" _ user expd expt cred rest marker
+    [ -f "$cfg" ] && [ -f "$db" ] || return 0
+    awk '/^### /{skip=1; next} skip==1 && /^\},\{/{skip=0; next} {skip=0; print}' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+    while read -r _ user expd expt cred rest; do
+        [ -n "$user" ] && [ -n "$cred" ] || continue
+        case "$proto" in
+            vmess)  set -- "#vmess$" "#vmessgrpc$" ; body="},{\"id\": \"$cred\",\"email\": \"$user\"" ;;
+            vless)  set -- "#vless$" "#vlessgrpc$" ; body="},{\"id\": \"$cred\",\"email\": \"$user\"" ;;
+            trojan) set -- "#trojan$" "#trojangrpc$" ; body="},{\"id\": \"$cred\",\"email\": \"$user\"" ;;
+            shadowsocks) set -- "#ssws$" "#ssgrpc$" ; body="},{\"password\": \"$cred\",\"method\": \"aes-256-gcm\",\"email\": \"$user\"" ;;
+            *) continue ;;
+        esac
+        for marker in "$1" "$2"; do
+            sed -i "/$marker/a\### $user $expd\n$body" "$cfg" || return 1
+        done
+    done < <(grep '^### ' "$db")
+    return 0
+}
+
+restore_v2() {
+    local data="$1" p f kind line u home
+    for p in vmess vless trojan shadowsocks; do
+        [ -d "$data/xray/$p" ] || continue
+        mkdir -p "/etc/xray/$p"
+        for f in "$data/xray/$p"/* "$data/xray/$p"/.[!.]*; do
+            [ -f "$f" ] && cp "$f" "/etc/xray/$p/"
+        done
+        bangun_clients "$p" "/etc/xray/$p/config.json" "/etc/xray/$p/.$p.db" || return 1
+    done
+    if [ -f "$data/ssh.db" ]; then
+        for kind in passwd shadow group; do
+            [ -f "$data/ssh.$kind" ] || continue
+            while IFS= read -r line; do
+                u="${line%%:*}"
+                [ -n "$u" ] || continue
+                grep -q "^$u:" "/etc/$kind" || echo "$line" >> "/etc/$kind"
+            done < "$data/ssh.$kind"
+        done
+        cp "$data/ssh.db" /etc/ssh/.ssh.db
+        if [ -f "$data/ssh.passwd" ]; then
+            while IFS=: read -r u _ _ _ _ home _; do
+                [ -n "$home" ] && [ ! -d "$home" ] && mkdir -p "$home"
+            done < "$data/ssh.passwd"
+        fi
+    fi
+    systemctl restart xray >/dev/null 2>&1
+    systemctl restart dropbear >/dev/null 2>&1
+    systemctl restart ssh >/dev/null 2>&1
+    if systemctl is-active --quiet xray; then
+        echo -e "${green}Restore akun selesai.${neutral}"
+        return 0
+    fi
+    echo -e "${red}Restore selesai tapi xray tidak aktif - periksa config.${neutral}"
+    return 1
+}
+
 do_restore() {
-    local ip="$1" code
-    code=$(curl -s -o /root/restore.tar.gz -w "%{http_code}" --max-time 120 "$API/api/restore?ip=$ip")
+    local src_ip="${1:-}" code rc dir
+    if [ -z "$src_ip" ]; then
+        read -p " Masukkan IP asal backup: " src_ip
+    fi
+    if [ -z "$src_ip" ]; then
+        echo -e "${red}IP asal backup kosong. Restore dibatalkan.${neutral}"
+        return 1
+    fi
+    code=$(curl -s -o /root/restore.tar.gz -w "%{http_code}" --max-time 120 "$API/api/restore?ip=$src_ip")
     if [ "$code" != "200" ]; then
-        echo -e "${red}Backup untuk IP $ip tidak ditemukan di server.${neutral}"
+        echo -e "${red}Backup untuk IP $src_ip tidak ditemukan di server.${neutral}"
         rm -f /root/restore.tar.gz
         return 1
     fi
-    backuprestore restore
+    dir="/root/.fst-restore"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    if ! tar -xzf /root/restore.tar.gz -C "$dir" 2>/dev/null; then
+        echo -e "${red}File backup rusak, restore dibatalkan.${neutral}"
+        rm -f /root/restore.tar.gz
+        return 1
+    fi
+    if [ -f "$dir/data/FORMAT-V2" ]; then
+        restore_v2 "$dir/data"
+        rc=$?
+    else
+        backuprestore restore
+        rc=$?
+    fi
+    rm -rf "$dir"
+    rm -f /root/restore.tar.gz
+    if [ $rc -eq 0 ]; then
+        # Restore sukses: backup di server baru dihapus sekarang.
+        # (Lepas IP / hapus lisensi tidak pernah menghapus backup.)
+        curl -s --max-time 25 -X DELETE "$API/api/backup?ip=$src_ip" >/dev/null
+        log "restore ok ip=$src_ip - backup di server dihapus"
+    else
+        log "restore GAGAL ip=$src_ip rc=$rc - backup di server dipertahankan"
+    fi
+    return $rc
+}
+
+enforce_unregistered() {
+    local ip="$1"
+    log "ip tidak terdaftar dan sudah jam 00:00, mulai proses uninstall"
+    telegram "IP VPS $ip tidak terdaftar di server lisensi. Backup data akun dibuat, lalu layanan di-uninstall."
+    if ! do_backup "$ip"; then
+        log "uninstall DIBATALKAN: backup gagal"
+        return 1
+    fi
+    if [ "${DRYRUN:-0}" = "1" ]; then
+        log "DRYRUN: backup ok - eksekusi uninstall dilewati"
+        return 0
+    fi
+    if [ -x /usr/bin/fst-uninstall ]; then
+        log "menjalankan fst-uninstall"
+        printf 'yes\n' | /usr/bin/fst-uninstall >> "$LOG" 2>&1
+    else
+        log "uninstall DIBATALKAN: fst-uninstall tidak ada"
+        return 1
+    fi
+    systemctl disable --now fst-license.timer >/dev/null 2>&1
+}
+
+cek_tidak_terdaftar() {
+    # Pastikan lewat lookup per-IP (bukan per-kunci): benar-benar tidak
+    # terdaftar? Kalau ya, uninstall hanya berjalan pada jam 00:00.
+    local ip="$1" resp
+    resp=$(curl -s --max-time 25 -X POST "$API/api/iplookup" -H "Content-Type: application/json" -d "{\"ip\":\"$ip\"}")
+    if echo "$resp" | grep -q '"registered":false'; then
+        if [ "$(date +%H)" = "00" ]; then
+            enforce_unregistered "$ip"
+        else
+            log "ip tidak terdaftar di server lisensi - uninstall menunggu jam 00:00"
+        fi
+    fi
 }
 
 enforce_expired() {
@@ -131,6 +279,7 @@ do_check() {
     if [ -z "$KEY" ]; then
         state_set STATUS nokey
         log "cek dilewati: kunci lisensi belum diisi"
+        cek_tidak_terdaftar "$ip"
         return 0
     fi
     resp=$(api_check check "$ip")
@@ -176,6 +325,9 @@ do_check() {
                 state_set LAST_NOTIF "$(date +%Y%m%d)"
                 telegram "Lisensi script di VPS $ip tersisa $days hari lagi. Segera perbarui lisensi agar layanan tidak berhenti."
             fi
+            ;;
+        not_activated)
+            cek_tidak_terdaftar "$ip"
             ;;
         expired|revoked)
             local since
@@ -329,8 +481,7 @@ case "${1:-}" in
         if do_backup "$ip"; then echo -e "${green}Backup terkirim ke server untuk IP $ip${neutral}"; else echo -e "${red}Backup gagal${neutral}"; exit 1; fi
         ;;
     restore)
-        ip=$(internal_ip)
-        do_restore "$ip"
+        do_restore "${2:-}"
         ;;
     setkey)
         [ -n "${2:-}" ] || { echo "Pemakaian: fst-license setkey <KUNCI>"; exit 1; }

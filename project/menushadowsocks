@@ -1,4 +1,6 @@
 #!/bin/bash
+# Gerbang perizinan IP & lisensi (cek live ke server lisensi).
+if [ -x /usr/bin/fst-ipcheck ]; then /usr/bin/fst-ipcheck || exit 1; fi
 
 
 # Variables

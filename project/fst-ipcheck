@@ -1,0 +1,110 @@
+#!/bin/bash
+# fst-ipcheck - gerbang perizinan IP untuk menu-menu panel.
+#
+# Cek LIVE ke server lisensi (tidak hanya mengandalkan state lokal):
+# - IP tidak terdaftar  -> kunci lisensi tersimpan DIKOSONGKAN demi keamanan,
+#                          tampilkan layar peringatan, exit 1.
+# - IP terdaftar tapi status lisensi tidak aktif
+#                       -> exit 1 (mode --ip-only: lolos, biar ditangani
+#                          gerbang lisensi di menu utama).
+# - Server lisensi tidak terjangkau -> fallback ke state lokal.
+# Exit 0 = boleh masuk. fst-license TIDAK melewati pemeriksaan ini.
+API="https://ip.vstore.tech"
+CONF="/etc/fst-license.conf"
+STATE="/etc/fst-license-state"
+MODE="${1:-}"
+
+ip="${FST_IPCHECK_IP:-$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)}"
+
+state_status=$(grep '^STATUS=' "$STATE" 2>/dev/null | head -1 | cut -d= -f2)
+
+layar_ip_tidak_terdaftar() {
+    clear
+    echo -e "\e[38;5;196m╔══════════════════════════════════════════════════════════════════╗\e[0m"
+    echo -e "\e[38;5;196m║                    IP TIDAK TERDAFTAR                             ║\e[0m"
+    echo -e "\e[38;5;196m╚══════════════════════════════════════════════════════════════════╝\e[0m"
+    echo -e ""
+    echo -e "  IP Anda \e[38;5;226m${ip:-tidak terdeteksi}\e[0m tidak terdaftar di server lisensi."
+    echo -e "  Mohon daftarkan IP ulang untuk menggunakan menu ini."
+    echo -e ""
+    echo -e "  Kunci lisensi yang tersimpan di VPS ini sudah dikosongkan"
+    echo -e "  demi keamanan. Daftarkan ulang dengan perintah:"
+    echo -e ""
+    echo -e "      \e[38;5;87mfst-license setkey <KUNCI-LISENSI>\e[0m"
+    echo -e ""
+    echo -e "  atau lewat panel web di halaman Lisensi."
+    echo -e ""
+    if [ "$MODE" = "--ip-only" ]; then
+        echo -e "\e[38;5;245m  Kamu akan diarahkan ke menu lisensi untuk daftar ulang.\e[0m"
+    else
+        echo -e "\e[38;5;245m  Sampai jumpa.\e[0m"
+    fi
+    echo -e ""
+}
+
+layar_lisensi_tidak_aktif() {
+    clear
+    echo -e "\e[38;5;196m╔══════════════════════════════════════════════════════════════════╗\e[0m"
+    echo -e "\e[38;5;196m║                    LISENSI TIDAK AKTIF                            ║\e[0m"
+    echo -e "\e[38;5;196m╚══════════════════════════════════════════════════════════════════╝\e[0m"
+    echo -e ""
+    echo -e "  Status lisensi: \e[38;5;196m${1:-tidak diketahui}\e[0m"
+    echo -e "  Menu dikunci. Perbarui lisensi lewat menu utama atau perintah"
+    echo -e "  \e[38;5;87mfst-license\e[0m, lalu coba lagi."
+    echo -e ""
+}
+
+kosongkan_kunci() {
+    # Kosongkan KEY di conf (file tetap ada, DRYRUN dipertahankan) dan
+    # tandai state sebagai not_activated agar panel & menu ikut terkunci.
+    local dry="0"
+    if [ -f "$CONF" ]; then
+        dry=$(grep '^DRYRUN=' "$CONF" 2>/dev/null | head -1 | cut -d= -f2)
+        [ -n "$dry" ] || dry="0"
+        ( umask 077; printf 'KEY=\nDRYRUN=%s\n' "$dry" > "$CONF" )
+        chmod 600 "$CONF" 2>/dev/null
+    fi
+    if [ -f "$STATE" ]; then
+        sed -i 's/^STATUS=.*/STATUS=not_activated/' "$STATE"
+    fi
+}
+
+# Menu utama sudah mengecek dalam sesi ini? Percaya hasilnya dan jangan
+# panggil API lagi (penanda FST_IP_OK_TS di-export menu utama setelah
+# ceknya lolos; berlaku 30 menit). Menu yang dijalankan langsung di luar
+# menu utama tidak membawa penanda ini, jadi tetap cek sendiri.
+if [ -n "${FST_IP_OK_TS:-}" ]; then
+    if [ $(( $(date +%s) - FST_IP_OK_TS )) -lt 1800 ]; then
+        exit 0
+    fi
+fi
+
+resp=$(curl -s --max-time 10 -X POST "$API/api/iplookup" -H "Content-Type: application/json" -d "{\"ip\":\"$ip\"}" 2>/dev/null)
+
+if echo "$resp" | grep -q '"registered":false'; then
+    kosongkan_kunci
+    layar_ip_tidak_terdaftar
+    exit 1
+fi
+
+if echo "$resp" | grep -q '"registered":true'; then
+    st=$(echo "$resp" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+    if [ "$st" = "active" ] || [ "$st" = "expiring" ]; then
+        exit 0
+    fi
+    if [ "$MODE" = "--ip-only" ]; then
+        exit 0
+    fi
+    layar_lisensi_tidak_aktif "$st"
+    exit 1
+fi
+
+# Server tidak terjangkau / respons tidak jelas: fallback ke state lokal.
+if [ "$state_status" = "active" ] || [ "$state_status" = "expiring" ]; then
+    exit 0
+fi
+if [ "$MODE" = "--ip-only" ]; then
+    exit 0
+fi
+layar_lisensi_tidak_aktif "$state_status"
+exit 1
