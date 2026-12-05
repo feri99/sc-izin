@@ -1,0 +1,270 @@
+#!/bin/bash
+# fst-license - cek lisensi & backup server untuk edisi lisensi
+# Pemakaian: fst-license {status|check|activate|backup|restore|setkey <KUNCI>|ip}
+
+API="https://ip.vstore.tech"
+RAW="https://raw.githubusercontent.com/feri99/sc-izin/main"
+CONF="/etc/fst-license.conf"
+STATE="/etc/fst-license-state"
+LOG="/var/log/fst-license.log"
+GRACE_DAYS=3
+
+green="\e[38;5;82m"
+red="\e[38;5;196m"
+yellow="\e[38;5;226m"
+neutral="\e[0m"
+gray="\e[38;5;245m"
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG"; }
+
+load_conf() {
+    KEY=""; DRYRUN=0
+    [ -f "$CONF" ] && . "$CONF"
+    API="${API:-https://ip.vstore.tech}"
+}
+
+internal_ip() {
+    ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1
+}
+
+json_get() {
+    python3 -c "import sys, json
+try:
+    d = json.load(sys.stdin)
+    v = d.get('$1', '')
+    print('' if v is None else v)
+except Exception:
+    print('')" 2>/dev/null
+}
+
+state_set() {
+    grep -v "^$1=" "$STATE" 2>/dev/null > "$STATE.tmp" || true
+    echo "$1=$2" >> "$STATE.tmp"
+    mv "$STATE.tmp" "$STATE"
+}
+
+state_get() {
+    grep "^$1=" "$STATE" 2>/dev/null | cut -d= -f2-
+}
+
+telegram() {
+    local msg="$1" token id
+    [ -f /root/.vars ] || return 0
+    token=$(grep -E '^bot_token=' /root/.vars | cut -d= -f2- | tr -d '"'"'"' ')
+    id=$(grep -E '^telegram_id=' /root/.vars | cut -d= -f2- | tr -d '"'"'"' ')
+    [ -n "$token" ] && [ -n "$id" ] || return 0
+    curl -s --max-time 15 -X POST "https://api.telegram.org/bot$token/sendMessage" \
+        -d chat_id="$id" -d text="$msg" >/dev/null 2>&1
+}
+
+api_check() {
+    curl -s --max-time 25 -X POST "$API/api/$1" -H "Content-Type: application/json" \
+        -d "{\"key\":\"$KEY\",\"ip\":\"$2\"}"
+}
+
+do_backup() {
+    local ip="$1" stage tarball code
+    stage="/root/.fst-backup"
+    rm -rf "$stage"
+    mkdir -p "$stage/data"
+    local items=("/etc/xray/vmess" "/etc/xray/vless" "/etc/xray/trojan" "/etc/xray/shadowsocks"
+                 "/etc/ssh" "/etc/passwd" "/etc/group" "/etc/shadow" "/etc/gshadow" "/etc/banner.txt")
+    local f
+    for f in "${items[@]}"; do
+        cp -r "$f" "$stage/data/" >/dev/null 2>&1
+    done
+    cp /etc/xray/*.log "$stage/data/" >/dev/null 2>&1
+    tarball="/root/.fst-backup.tar.gz"
+    tar -czf "$tarball" -C "$stage" data 2>/dev/null
+    rm -rf "$stage"
+    code=$(curl -s -o /tmp/.fst-bk-resp -w "%{http_code}" --max-time 120 -X POST \
+        "$API/api/backup?ip=$ip" --data-binary @"$tarball")
+    if [ "$code" = "200" ]; then
+        state_set LAST_BACKUP "$(date +%s)"
+        log "backup ok ip=$ip ukuran=$(stat -c%s "$tarball")"
+        rm -f "$tarball"
+        return 0
+    fi
+    log "backup GAGAL ip=$ip http=$code"
+    rm -f "$tarball"
+    return 1
+}
+
+do_restore() {
+    local ip="$1" code
+    code=$(curl -s -o /root/restore.tar.gz -w "%{http_code}" --max-time 120 "$API/api/restore?ip=$ip")
+    if [ "$code" != "200" ]; then
+        echo -e "${red}Backup untuk IP $ip tidak ditemukan di server.${neutral}"
+        rm -f /root/restore.tar.gz
+        return 1
+    fi
+    backuprestore restore
+}
+
+enforce_expired() {
+    local ip="$1"
+    log "lisensi expired melewati masa tenggang, mulai proses uninstall"
+    telegram "Lisensi script di VPS $ip sudah expired dan melewati masa tenggang. Backup data akun dibuat, lalu layanan di-uninstall."
+    if ! do_backup "$ip"; then
+        log "uninstall DIBATALKAN: backup gagal"
+        return 1
+    fi
+    if [ "${DRYRUN:-0}" = "1" ]; then
+        log "DRYRUN: backup ok - eksekusi uninstall dilewati"
+        return 0
+    fi
+    if [ -x /usr/bin/fst-uninstall ]; then
+        log "menjalankan fst-uninstall"
+        printf 'yes\n' | /usr/bin/fst-uninstall >> "$LOG" 2>&1
+    else
+        if ! curl -fsSL --max-time 60 "$RAW/uninstall.sh" -o /root/.fst-uninstall.sh || ! bash -n /root/.fst-uninstall.sh 2>/dev/null; then
+            log "uninstall DIBATALKAN: uninstaller tidak tersedia"
+            return 1
+        fi
+        log "menjalankan uninstall.sh"
+        printf 'yes\n' | bash /root/.fst-uninstall.sh >> "$LOG" 2>&1
+    fi
+    systemctl disable --now fst-license.timer >/dev/null 2>&1
+}
+
+do_check() {
+    load_conf
+    local ip now resp status days exp typ
+    ip=$(internal_ip)
+    now=$(date +%s)
+    if [ -z "$KEY" ]; then
+        state_set STATUS nokey
+        log "cek dilewati: kunci lisensi belum diisi"
+        return 0
+    fi
+    resp=$(api_check check "$ip")
+    if [ -z "$resp" ]; then
+        log "cek dilewati: API tidak terjangkau"
+        return 0
+    fi
+    status=$(echo "$resp" | json_get status)
+    if [ -z "$status" ]; then
+        log "cek dilewati: respons API tidak dikenal"
+        return 0
+    fi
+    days=$(echo "$resp" | json_get days_left)
+    exp=$(echo "$resp" | json_get expires_at)
+    typ=$(echo "$resp" | json_get type)
+    lim=$(echo "$resp" | json_get limit_total)
+    usd=$(echo "$resp" | json_get limit_used)
+    left=$(echo "$resp" | json_get limit_left)
+    state_set STATUS "$status"
+    state_set DAYS_LEFT "$days"
+    state_set EXPIRES_AT "$exp"
+    state_set TYPE "$typ"
+    state_set LIMIT_TOTAL "$lim"
+    state_set LIMIT_USED "$usd"
+    state_set LIMIT_LEFT "$left"
+    state_set IP "$ip"
+    state_set LAST_CHECK "$now"
+    log "cek: status=$status sisa=$days hari ip=$ip"
+
+    case "$status" in
+        active)
+            state_set EXPIRED_SINCE ""
+            ;;
+        expiring)
+            state_set EXPIRED_SINCE ""
+            if [ "$(state_get LAST_NOTIF)" != "$(date +%Y%m%d)" ]; then
+                state_set LAST_NOTIF "$(date +%Y%m%d)"
+                telegram "Lisensi script di VPS $ip tersisa $days hari lagi. Segera perbarui lisensi agar layanan tidak berhenti."
+            fi
+            ;;
+        expired|revoked)
+            local since
+            since=$(state_get EXPIRED_SINCE)
+            if [ -z "$since" ]; then
+                state_set EXPIRED_SINCE "$now"
+                telegram "Lisensi script di VPS $ip sudah EXPIRED. Masa tenggang $GRACE_DAYS hari dimulai; setelah itu data akun dibackup lalu layanan di-uninstall."
+                log "masa tenggang dimulai"
+            elif [ $((now - since)) -ge $((GRACE_DAYS * 86400)) ]; then
+                enforce_expired "$ip"
+            fi
+            ;;
+    esac
+}
+
+do_status() {
+    load_conf
+    local ip st days exp typ masked lim usd left
+    ip=$(internal_ip)
+    st=$(state_get STATUS); days=$(state_get DAYS_LEFT); exp=$(state_get EXPIRES_AT); typ=$(state_get TYPE)
+    lim=$(state_get LIMIT_TOTAL); usd=$(state_get LIMIT_USED); left=$(state_get LIMIT_LEFT)
+    masked="-"
+    [ -n "$KEY" ] && masked="${KEY:0:8}...${KEY: -4}"
+    echo -e "${yellow}══════════════════ STATUS LISENSI ══════════════════${neutral}"
+    echo -e " Kunci Lisensi : $masked"
+    echo -e " IP Internal   : $ip"
+    if [ "$typ" = "unlimited" ]; then
+        echo -e " Tipe          : Unlimited (tanpa batas IP & waktu)"
+    elif [ -n "$typ" ]; then
+        echo -e " Tipe          : Lisensi berbatas waktu"
+        echo -e " Limit Lisensi : terpakai $usd dari $lim (sisa $left)"
+    fi
+    case "$st" in
+        active)   echo -e " Status        : ${green}AKTIF${neutral} (sisa $days hari)" ;;
+        expiring) echo -e " Status        : ${yellow}SEGERA EXPIRED${neutral} (sisa $days hari — perbarui lisensi)" ;;
+        expired)  echo -e " Status        : ${red}EXPIRED${neutral} (dalam masa tenggang)" ;;
+        revoked)  echo -e " Status        : ${red}DICABUT${neutral}" ;;
+        bound_other) echo -e " Status        : ${red}TERIKAT IP LAIN${neutral}" ;;
+        limit_full) echo -e " Status        : ${red}LIMIT LISENSI HABIS${neutral} (terpakai $usd dari $lim)" ;;
+        not_activated) echo -e " Status        : ${yellow}IP INI BELUM AKTIVASI${neutral} (sisa limit $left)" ;;
+        invalid)  echo -e " Status        : ${red}KUNCI TIDAK VALID${neutral}" ;;
+        nokey)    echo -e " Status        : ${red}KUNCI BELUM DIISI${neutral}" ;;
+        *)        echo -e " Status        : ${gray}belum pernah dicek${neutral}" ;;
+    esac
+    if [ -n "$exp" ] && [ "$exp" != "0" ]; then
+        echo -e " Berakhir      : $(date -d "@$exp" '+%d-%m-%Y %H:%M')"
+    fi
+    echo -e "${yellow}════════════════════════════════════════════════════${neutral}"
+}
+
+load_conf
+case "${1:-}" in
+    ip) internal_ip ;;
+    check) do_check ;;
+    activate)
+        ip=$(internal_ip)
+        resp=$(api_check activate "$ip")
+        echo "$resp"
+        do_check
+        ;;
+    renew)
+        ip=$(internal_ip)
+        resp=$(api_check extend "$ip")
+        st=$(echo "$resp" | json_get status)
+        if [ "$st" = "active" ] || [ "$st" = "expiring" ]; then
+            echo -e "${green}Berhasil ditambah 30 hari. Sisa limit: $(echo "$resp" | json_get limit_left)${neutral}"
+        elif [ "$st" = "limit_full" ]; then
+            echo -e "${red}Limit lisensi habis. Hubungi penjual untuk tambah limit.${neutral}"
+            exit 1
+        else
+            echo -e "${red}Gagal perbarui: $st${neutral}"
+            exit 1
+        fi
+        do_check
+        ;;
+    backup)
+        ip=$(internal_ip)
+        if do_backup "$ip"; then echo -e "${green}Backup terkirim ke server untuk IP $ip${neutral}"; else echo -e "${red}Backup gagal${neutral}"; exit 1; fi
+        ;;
+    restore)
+        ip=$(internal_ip)
+        do_restore "$ip"
+        ;;
+    setkey)
+        [ -n "${2:-}" ] || { echo "Pemakaian: fst-license setkey <KUNCI>"; exit 1; }
+        umask 077
+        printf 'KEY=%s\nDRYRUN=0\n' "$2" > "$CONF"
+        chmod 600 "$CONF"
+        echo -e "${green}Kunci disimpan. Mengaktifkan...${neutral}"
+        $0 activate
+        ;;
+    status) do_status ;;
+    *) echo "Pemakaian: fst-license {status|check|activate|backup|restore|setkey <KUNCI>|ip}"; exit 1 ;;
+esac

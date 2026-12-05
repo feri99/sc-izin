@@ -1,0 +1,515 @@
+#!/bin/bash
+# autofix — diagnosis & perbaikan otomatis semua layanan FST
+#
+# Alur per layanan yang error:
+#   1. Coba restart biasa dulu.
+#   2. Kalau masih belum normal -> diagnosis penyebabnya (sertifikat rusak,
+#      config error, port bentrok, disk penuh, file hilang, dll),
+#      lalu eksekusi perbaikan yang sesuai dan restart lagi.
+#   3. Tangga perbaikan file hilang/rusak: backup lokal -> unduh template
+#      dari repo script (nginx, haproxy, config xray, fst-api, ws) ->
+#      install ulang paket layanan (apt reinstall) -> panduan manual.
+#   4. Yang tetap tidak bisa diperbaiki dilaporkan apa adanya (penyebab +
+#      pesan error aslinya), supaya gampang dicek manual.
+#
+# Pakai:  autofix          diagnosis + perbaikan, laporan lengkap
+#         autofix --cek    diagnosis saja, tanpa mengubah apa pun
+# Log:    /var/log/autofix.log  (tanpa batas tindakan; flock mencegah proses ganda)
+
+LOG=/var/log/autofix.log
+CEK_ONLY=0
+[ "$1" = "--cek" ] && CEK_ONLY=1
+GITHUB_BASE="https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main"
+# cegah dua proses autofix jalan bersamaan (perbaikan berat bisa > 1 menit)
+exec 9>/run/autofix.lock
+flock -n 9 || exit 0
+
+# ---- lapisan tampilan: kotak 73 kolom (selaras menu utama & features) ----
+green="\e[38;5;87m"
+red="\e[38;5;196m"
+yellow="\e[38;5;226m"
+white="\e[38;5;15m"
+bold="\e[1m"
+neutral="\e[0m"
+padto() {
+    local w=$1; shift
+    local s="$*"
+    local n=$(printf '%s' "$s" | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\\e\[[0-9;]*m//g' | LC_ALL=C.UTF-8 wc -m)
+    printf '%s' "$s"
+    if [ "$n" -lt "$w" ]; then printf '%*s' $((w - n)) ''; fi
+}
+polos() { printf '%s' "$1" | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\\e\[[0-9;]*m//g'; }
+cetak_bungkus() { # cetak teks polos sebagai baris-baris kotak (tanpa log)
+    local seg row
+    printf '%s\n' "$1" | LC_ALL=C.UTF-8 fold -s -w 69 | while IFS= read -r seg || [ -n "$seg" ]; do
+        row=$(padto 69 "$seg")
+        echo -e "${green}║${neutral} $row ${green}║${neutral}"
+    done
+}
+baris_warna() { # satu baris kotak, teks boleh berwarna; kalau kepanjangan dibungkus polos
+    local plain row
+    plain=$(polos "$1")
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $plain" >> "$LOG"
+    if [ "$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m)" -gt 69 ]; then
+        cetak_bungkus "$plain"
+        return
+    fi
+    row=$(padto 69 "$1")
+    echo -e "${green}║${neutral} $row ${green}║${neutral}"
+}
+baris_teks() { # teks polos panjang -> dibungkus jadi baris-baris kotak
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" >> "$LOG"
+    cetak_bungkus "$1"
+}
+
+
+# unit|label — urutan penting: nginx sebelum haproxy (perbaikan cert menyentuh dua-duanya)
+LAYANAN="nginx haproxy vmess@config vless@config trojan@config shadowsocks@config dropbear ssh ws squid fst-api xray udp badvpn limitip limitquota"
+
+ucap() { echo "$1"; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" >> "$LOG"; }
+
+file_config() {
+    case "$1" in
+        nginx) echo /etc/nginx/nginx.conf ;;
+        haproxy) echo /etc/haproxy/haproxy.cfg ;;
+        vmess@config) echo /etc/xray/vmess/config.json ;;
+        vless@config) echo /etc/xray/vless/config.json ;;
+        trojan@config) echo /etc/xray/trojan/config.json ;;
+        shadowsocks@config) echo /etc/xray/shadowsocks/config.json ;;
+        squid) echo /etc/squid/squid.conf ;;
+        fst-api) echo /usr/local/fst-panel/fst-api.py ;;
+        ws) echo /usr/bin/ws.py ;;
+        *) echo "" ;;
+    esac
+}
+
+tes_file() { # tes satu file config (untuk config aktif maupun file backup)
+    local unit=$1 f=$2
+    case "$unit" in
+        haproxy) haproxy -c -f "$f" 2>&1 ;;
+        vmess@config|vless@config|trojan@config|shadowsocks@config) /usr/local/bin/xray run -test -config "$f" 2>&1 ;;
+        squid) squid -k parse -f "$f" 2>&1 ;;
+        fst-api|ws) python3 -m py_compile "$f" 2>&1 ;;
+        *) echo "" ;;
+    esac
+}
+
+tes_config() { # tes config aktif; kosong = tidak ada tes untuk layanan ini
+    local unit=$1 f
+    f=$(file_config "$unit")
+    [ -z "$f" ] && { echo ""; return 0; }
+    if [ "$unit" = "nginx" ]; then nginx -t 2>&1; return $?; fi
+    if [ "$unit" = "ssh" ]; then /usr/sbin/sshd -t 2>&1; return $?; fi
+    tes_file "$unit" "$f"
+}
+
+port_layanan() {
+    case "$1" in
+        nginx) echo "80 1010 1013 10020" ;;
+        haproxy) echo "80 443 8080" ;;
+        dropbear) echo "109 143" ;;
+        ssh) echo "22 2222 2223" ;;
+        squid) echo "8880" ;;
+        fst-api) echo "10019" ;;
+        ws) echo "10015" ;;
+        *) echo "" ;;
+    esac
+}
+
+aktif() { systemctl is-active --quiet "$1"; }
+
+sehat() { # aktif (+ panel wajib menjawab HTTP 200)
+    aktif "$1" || return 1
+    if [ "$1" = "fst-api" ]; then
+        [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:10019/health)" = "200" ] || return 1
+    fi
+    return 0
+}
+
+restart_layanan() {
+    systemctl reset-failed "$1" 2>/dev/null
+    systemctl restart "$1" 2>/dev/null
+    sleep 2
+}
+
+# ---------- perbaikan sertifikat (penyebab klasik nginx/haproxy mati) ----------
+cert_sehat() {
+    local crt=/etc/xray/xray.crt key=/etc/xray/xray.key pem=/etc/haproxy/yha.pem
+    [ -s "$crt" ] && grep -q "BEGIN CERTIFICATE" "$crt" || return 1
+    openssl x509 -in "$crt" -noout -checkend 0 >/dev/null 2>&1 || return 1
+    [ -s "$key" ] && openssl pkey -in "$key" -noout >/dev/null 2>&1 || return 1
+    [ -s "$pem" ] && grep -q "BEGIN CERTIFICATE" "$pem" && grep -q "PRIVATE KEY" "$pem" || return 1
+    return 0
+}
+
+perbaiki_cert() {
+    local domain ts bk
+    domain=$(head -n1 /etc/xray/domain 2>/dev/null | tr -d '[:space:]')
+    [ -z "$domain" ] && { baris_teks "  -> eksekusi cert GAGAL: /etc/xray/domain kosong"; return 1; }
+    ts=$(date +%Y%m%d%H%M%S); bk=/root/autofix-cert-bak-$ts
+    mkdir -p "$bk"
+    cp -a /etc/xray/xray.crt /etc/xray/xray.key /etc/haproxy/yha.pem "$bk/" 2>/dev/null
+    systemctl stop nginx haproxy 2>/dev/null
+    sleep 1
+    export HOME=/root
+    if ~/.acme.sh/acme.sh --issue -d "$domain" --standalone --force >> "$LOG" 2>&1 \
+       && ~/.acme.sh/acme.sh --installcert -d "$domain" --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key >> "$LOG" 2>&1 \
+       && grep -q "BEGIN CERTIFICATE" /etc/xray/xray.crt; then
+        cat /etc/xray/xray.crt /etc/xray/xray.key > /etc/haproxy/yha.pem
+        systemctl reset-failed nginx haproxy 2>/dev/null
+        baris_teks "  -> eksekusi: sertifikat diterbitkan ulang untuk $domain (exp baru: $(openssl x509 -in /etc/xray/xray.crt -noout -enddate | cut -d= -f2))"
+        return 0
+    fi
+    cp -a "$bk/xray.crt" "$bk/xray.key" /etc/xray/ 2>/dev/null
+    cp -a "$bk/yha.pem" /etc/haproxy/ 2>/dev/null
+    systemctl reset-failed nginx haproxy 2>/dev/null
+    baris_teks "  -> eksekusi cert GAGAL (acme error, detail di log) — cert lama dipulihkan dari $bk"
+    return 1
+}
+
+
+# ---------- unduh ulang dari repo script (template config + file kode) ----------
+# Template config di repo sama persis dengan yang dipasang setup.sh (domain
+# tidak tertanam di file — domain hidup di /etc/xray/domain + sertifikat).
+# Config xray = template DASAR tanpa akun: akun lama tidak ikut pulih.
+url_unduh() {
+    case "$1" in
+        fst-api) echo "${GITHUB_BASE}/fodder/fst-api.py" ;;
+        ws) echo "${GITHUB_BASE}/fodder/websocket/ws.py" ;;
+        haproxy) echo "${GITHUB_BASE}/fodder/Haproxy/haproxy.cfg" ;;
+        vmess@config) echo "${GITHUB_BASE}/VMess-VLESS-Trojan+Websocket+gRPC/vmess/config.json" ;;
+        vless@config) echo "${GITHUB_BASE}/VMess-VLESS-Trojan+Websocket+gRPC/vless/config.json" ;;
+        trojan@config) echo "${GITHUB_BASE}/VMess-VLESS-Trojan+Websocket+gRPC/trojan/config.json" ;;
+        shadowsocks@config) echo "${GITHUB_BASE}/VMess-VLESS-Trojan+Websocket+gRPC/shadowsocks/config.json" ;;
+        *) echo "" ;;
+    esac
+}
+
+unduh_perbaiki() {
+    local unit=$1 f url tmp
+    f=$(file_config "$unit")
+    url=$(url_unduh "$unit")
+    [ -z "$url" ] && return 1
+    tmp=$(mktemp)
+    if curl -fsSL -o "$tmp" "$url" && [ -s "$tmp" ] && ! tes_file "$unit" "$tmp" | grep -qiE "error|fail|invalid|emerg|unexpected|denied"; then
+        [ -e "$f" ] && cp -a "$f" "$f.autofix-rusak-$(date +%H%M%S)" 2>/dev/null
+        cat "$tmp" > "$f"
+        rm -f "$tmp"
+        baris_teks "  -> eksekusi: $f diunduh ulang dari repo script dan lolos tes"
+        case "$unit" in
+            vmess@config|vless@config|trojan@config|shadowsocks@config)
+                baris_teks "  -> CATATAN: itu template dasar repo — akun lama TIDAK ikut pulih, buat ulang akun lewat panel/menu" ;;
+        esac
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
+# nginx config-nya dua file (nginx.conf + conf.d/xray.conf): unduh keduanya,
+# tes dengan nginx -t; gagal -> config lama dipulihkan lagi.
+unduh_nginx() {
+    local ts d1 d2 ada1=0 ada2=0
+    local f1=/etc/nginx/nginx.conf f2=/etc/nginx/conf.d/xray.conf
+    [ $CEK_ONLY = 1 ] && return 1
+    d1=$(mktemp); d2=$(mktemp)
+    if curl -fsSL -o "$d1" "${GITHUB_BASE}/fodder/nginx/nginx.conf" && [ -s "$d1" ] \
+       && curl -fsSL -o "$d2" "${GITHUB_BASE}/fodder/nginx/xray.conf" && [ -s "$d2" ]; then
+        ts=$(date +%Y%m%d%H%M%S)
+        [ -e "$f1" ] && { cp -a "$f1" "$f1.autofix-rusak-$ts"; ada1=1; }
+        [ -e "$f2" ] && { cp -a "$f2" "$f2.autofix-rusak-$ts"; ada2=1; }
+        mkdir -p /etc/nginx/conf.d
+        cat "$d1" > "$f1"; cat "$d2" > "$f2"
+        rm -f "$d1" "$d2"
+        if nginx -t >/dev/null 2>&1; then
+            baris_teks "  -> eksekusi: nginx.conf + conf.d/xray.conf diunduh ulang dari repo dan LOLOS nginx -t"
+            return 0
+        fi
+        if [ $ada1 = 1 ]; then cp -a "$f1.autofix-rusak-$ts" "$f1"; else rm -f "$f1"; fi
+        if [ $ada2 = 1 ]; then cp -a "$f2.autofix-rusak-$ts" "$f2"; else rm -f "$f2"; fi
+        baris_teks "  -> eksekusi: template repo TIDAK lolos nginx -t di server ini — config lama dipulihkan"
+        return 1
+    fi
+    rm -f "$d1" "$d2"
+    return 1
+}
+
+# ---------- install ulang paket layanan (tangga terakhir sebelum manual) ----------
+paket_unit() {
+    case "$1" in
+        nginx) echo nginx ;;
+        haproxy) echo haproxy ;;
+        squid) echo squid ;;
+        dropbear) echo dropbear ;;
+        ssh) echo openssh-server ;;
+        *) echo "" ;;
+    esac
+}
+
+install_ulang() {
+    local unit=$1 pkg
+    pkg=$(paket_unit "$unit")
+    [ -z "$pkg" ] && return 1
+    [ $CEK_ONLY = 1 ] && return 1
+    baris_teks "  -> eksekusi: install ulang paket $pkg (apt reinstall; config paket yang hilang dipulihkan)"
+    apt-get update -qq >> "$LOG" 2>&1
+    if DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall -o Dpkg::Options::="--force-confmiss" "$pkg" >> "$LOG" 2>&1; then
+        baris_teks "  -> install ulang $pkg selesai"
+        # config khas FST datang dari repo, bukan dari bawaan paket
+        if [ "$unit" = "nginx" ]; then unduh_nginx && return 0; fi
+        if [ -n "$(url_unduh "$unit")" ]; then unduh_perbaiki "$unit" && return 0; fi
+        return 0
+    fi
+    baris_teks "  -> install ulang $pkg GAGAL (detail di log)"
+    return 1
+}
+
+# ---------- install ulang BINARY xray saja ----------
+# Sengaja TIDAK memakai install-release.sh resmi: skrip itu juga menulis
+# ulang unit systemd + config bawaan /usr/local/etc/xray. Di sini yang
+# diganti hanya binary + geo data; semua config (/etc/xray/*) dan unit
+# layanan FST tidak disentuh sama sekali, jadi tidak ada yang bentrok.
+install_xray_binary() {
+    local tmpd ok=0
+    [ $CEK_ONLY = 1 ] && return 1
+    tmpd=$(mktemp -d)
+    if curl -fsSL -o "$tmpd/xray.zip" --max-time 300 https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip \
+       && python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$tmpd/xray.zip" "$tmpd/x" \
+       && [ -f "$tmpd/x/xray" ] && chmod +x "$tmpd/x/xray" && "$tmpd/x/xray" version >/dev/null 2>&1; then
+        [ -e /usr/local/bin/xray ] && cp -a /usr/local/bin/xray "/usr/local/bin/xray.autofix-bak-$(date +%H%M%S)"
+        install -m 755 "$tmpd/x/xray" /usr/local/bin/xray
+        mkdir -p /usr/local/share/xray
+        [ -f "$tmpd/x/geoip.dat" ] && install -m 644 "$tmpd/x/geoip.dat" /usr/local/share/xray/geoip.dat
+        [ -f "$tmpd/x/geosite.dat" ] && install -m 644 "$tmpd/x/geosite.dat" /usr/local/share/xray/geosite.dat
+        ok=1
+    fi
+    rm -rf "$tmpd"
+    [ $ok = 1 ] && /usr/local/bin/xray version >/dev/null 2>&1
+}
+
+# ---------- panduan perbaikan manual (ditampilkan bila perbaikan otomatis tidak bisa) ----------
+panduan_manual() {
+    local unit=$1 f=$2
+    baris_teks "  -> PANDUAN PERBAIKAN MANUAL untuk $unit (file: $f):"
+    case "$unit" in
+        vmess@config|vless@config|trojan@config|shadowsocks@config)
+            baris_teks "     1. File ini berisi akun & domain server ini — TIDAK bisa diganti mentah dari repo."
+            baris_teks "     2. Pulihkan dari backup config server ini / salin dari server lain yang sejenis."
+            baris_teks "     3. Template dasar: repo folder VMess-VLESS-Trojan+Websocket+gRPC (wajib disesuaikan domain + akun), lalu: systemctl restart $unit" ;;
+        haproxy)
+            baris_teks "     1. Pulihkan dari backup /etc/haproxy/*.bak* atau salin dari server lain yang sejenis."
+            baris_teks "     2. Template repo fodder/Haproxy/haproxy.cfg hanya acuan — versi live bisa berbeda (aturan tambahan hilang kalau diganti mentah)."
+            baris_teks "     3. Sesudah diperbaiki tes dulu: haproxy -c -f /etc/haproxy/haproxy.cfg" ;;
+        nginx)
+            baris_teks "     1. Unduhan template repo SUDAH dicoba otomatis dan tidak lolos di server ini — bandingkan dengan config server ini, jangan diganti mentah."
+            baris_teks "     2. Template repo: fodder/nginx/nginx.conf + fodder/nginx/xray.conf."
+            baris_teks "     3. Sesudah diperbaiki tes dulu: nginx -t" ;;
+        fst-api|ws)
+            baris_teks "     1. Unduh manual dari repo script: $(url_unduh "$unit")"
+            baris_teks "     2. Simpan ke $f, lalu: systemctl restart $unit" ;;
+        *)
+            baris_teks "     1. Lihat error lengkapnya: journalctl -u $unit -n 50"
+            baris_teks "     2. Pulihkan file dari backup server, atau install ulang komponen ini dari repo script." ;;
+    esac
+}
+
+# ---------- diagnosis + eksekusi untuk satu layanan yang masih error ----------
+diagnosis_eksekusi() {
+    local unit=$1 f out jrnl sebab ditangani=1 xtmp
+    f=$(file_config "$unit")
+    out=$(tes_config "$unit")
+    jrnl=$(journalctl -u "$unit" -n 40 --no-pager -o cat 2>/dev/null | grep -iE "error|fail|denied|no such|already in use|certificate|ssl|emerg|invalid|no space|panic" | tail -5)
+    sebab="$out
+$jrnl"
+
+    # 1) Sertifikat rusak/kosong/kedaluwarsa (penyebab nginx & haproxy mati bersamaan)
+    if { [ "$unit" = "nginx" ] || [ "$unit" = "haproxy" ]; } && ! cert_sehat; then
+        baris_teks "  -> diagnosis: sertifikat rusak/kosong/kedaluwarsa (xray.crt / yha.pem tidak valid)"
+        perbaiki_cert
+        return $?
+    fi
+
+    # 2a) Khusus nginx: config-nya DUA file — salah satu hilang saja sudah
+    # fatal, dan memulihkan satu file saja tidak menyembuhkan apa pun.
+    if [ "$unit" = "nginx" ] && { [ ! -s /etc/nginx/nginx.conf ] || [ ! -s /etc/nginx/conf.d/xray.conf ]; }; then
+        baris_teks "  -> diagnosis: file config nginx ada yang hilang/kosong (nginx.conf / conf.d/xray.conf)"
+        unduh_nginx && return 0
+        install_ulang "$unit" && return 0
+        panduan_manual "$unit" "/etc/nginx/nginx.conf + /etc/nginx/conf.d/xray.conf"
+        return 1
+    fi
+
+    # 2) File config hilang / kosong -> pulihkan dari backup terbaru di folder yang sama
+    if [ -n "$f" ] && [ ! -s "$f" ]; then
+        local bak
+        bak=$(ls -t "$f".bak* 2>/dev/null | head -1)
+        if [ -n "$bak" ]; then
+            baris_teks "  -> diagnosis: file config $f hilang/kosong"
+            cp -a "$bak" "$f"
+            baris_teks "  -> eksekusi: config dipulihkan dari backup $bak"
+            return 0
+        fi
+        baris_teks "  -> diagnosis: file config $f hilang/kosong dan TIDAK ada backup lokal"
+        if [ "$unit" = "nginx" ]; then
+            unduh_nginx && return 0
+        elif unduh_perbaiki "$unit"; then
+            return 0
+        fi
+        if install_ulang "$unit"; then
+            return 0
+        fi
+        panduan_manual "$unit" "$f"
+        return 1
+    fi
+
+    # 3) Config error -> kalau ada backup yang lolos tes config, pakai itu
+    if [ -n "$f" ] && [ -n "$out" ] && echo "$out" | grep -qiE "error|fail|invalid|emerg|unexpected|cannot|denied"; then
+        local bak2
+        bak2=$(ls -t "$f".bak* 2>/dev/null | head -1)
+        if [ -n "$bak2" ] && [ "$unit" != "nginx" ] && [ "$unit" != "ssh" ]; then
+            if ! tes_file "$unit" "$bak2" | grep -qiE "error|fail|invalid|emerg|unexpected|denied"; then
+                cp -a "$f" "$f.autofix-rusak-$(date +%H%M%S)" 2>/dev/null
+                cp -a "$bak2" "$f"
+                baris_teks "  -> diagnosis: config error — $(echo "$out" | grep -iE 'error|fail|invalid|emerg|unexpected' | head -1)"
+                baris_teks "  -> eksekusi: config diganti backup yang lolos tes ($bak2); config rusak disimpan sebagai $f.autofix-rusak-*"
+                return 0
+            fi
+        fi
+        baris_teks "  -> diagnosis: config error — $(echo "$out" | grep -iE 'error|fail|invalid|emerg|unexpected' | head -1)"
+        if [ "$unit" = "nginx" ]; then
+            unduh_nginx && return 0
+        elif unduh_perbaiki "$unit"; then
+            return 0
+        fi
+        if install_ulang "$unit"; then
+            return 0
+        fi
+        baris_teks "  -> backup lokal, unduhan repo, dan install ulang tidak menyembuhkan config ini"
+        panduan_manual "$unit" "$f"
+        return 1
+    fi
+
+    # 4) Port bentrok: proses lain menempati port layanan ini
+    if echo "$sebab" | grep -qiE "already in use|cannot bind|failed to bind|EADDRINUSE"; then
+        local p pid mainpid dibunuh=0
+        mainpid=$(systemctl show "$unit" -p MainPID --value 2>/dev/null)
+        for p in $(port_layanan "$unit"); do
+            pid=$(ss -tlnp 2>/dev/null | grep -E ":$p " | grep -oE "pid=[0-9]+" | head -1 | cut -d= -f2)
+            if [ -n "$pid" ] && [ "$pid" != "$mainpid" ]; then
+                baris_teks "  -> diagnosis: port $p dipakai proses lain (PID $pid: $(cat /proc/$pid/comm 2>/dev/null))"
+                kill "$pid" 2>/dev/null && dibunuh=1
+                baris_teks "  -> eksekusi: proses PID $pid dimatikan"
+            fi
+        done
+        [ "$dibunuh" = "1" ] && return 0
+    fi
+
+    # 5) Disk penuh -> bersihkan jurnal & log raksasa
+    if echo "$sebab" | grep -qi "no space" || [ "$(df --output=pcent / | tail -1 | tr -dc '0-9')" -ge 98 ]; then
+        baris_teks "  -> diagnosis: disk penuh ($(df -h / | tail -1 | awk '{print $5}') terpakai)"
+        journalctl --vacuum-size=100M >> "$LOG" 2>&1
+        find /var/log -name "*.log" -size +200M -exec truncate -s 50M {} \; 2>/dev/null
+        baris_teks "  -> eksekusi: jurnal dibersihkan (vacuum 100M) + log >200MB dipangkas; disk sekarang $(df -h / | tail -1 | awk '{print $5}') terpakai"
+        return 0
+    fi
+
+    # 6) Host key Dropbear hilang -> buat ulang
+    if [ "$unit" = "dropbear" ] && [ ! -s /etc/dropbear/dropbear_rsa_host_key ]; then
+        baris_teks "  -> diagnosis: host key dropbear hilang"
+        dropbearkey -t rsa -f /etc/dropbear/dropbear_rsa_host_key >> "$LOG" 2>&1
+        dropbearkey -t ecdsa -f /etc/dropbear/dropbear_ecdsa_host_key >> "$LOG" 2>&1
+        dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >> "$LOG" 2>&1
+        baris_teks "  -> eksekusi: host key dropbear dibuat ulang"
+        return 0
+    fi
+
+    # 7) Usaha terakhir sebelum menyerah: config dari repo / binary xray hilang / install ulang paket
+    if [ "$unit" = "nginx" ]; then
+        unduh_nginx && return 0
+    fi
+    case "$unit" in
+        haproxy|fst-api|ws) unduh_perbaiki "$unit" && return 0 ;;
+    esac
+    if [ ! -x /usr/local/bin/xray ]; then
+        case "$unit" in
+            vmess@config|vless@config|trojan@config|shadowsocks@config|xray)
+                baris_teks "  -> diagnosis: binary /usr/local/bin/xray HILANG"
+                if install_xray_binary; then
+                    baris_teks "  -> eksekusi: binary xray diinstall ulang (binary + geo data saja — config & unit TIDAK disentuh)"
+                    return 0
+                fi
+                baris_teks "  -> eksekusi: unduh binary xray GAGAL (detail di log)" ;;
+        esac
+    fi
+    if install_ulang "$unit"; then
+        return 0
+    fi
+
+    # 8) Tidak ketemu penyebab spesifik -> tampilkan bukti error terakhirnya
+    baris_teks "  -> diagnosis: penyebab spesifik tidak terdeteksi otomatis. Bukti terakhir:"
+    echo "$sebab" | grep -v '^$' | head -4 | while read -r l; do baris_teks "     | $l"; done
+    return 1
+}
+
+# ---------- alur utama ----------
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] === autofix mulai (mode=$([ $CEK_ONLY = 1 ] && echo cek-saja || echo perbaiki)) ===" >> "$LOG"
+echo -e "${green}╔═══════════════════════════════════════════════════════════════════════╗${neutral}"
+baris_warna "               ${white}${bold}AUTOFIX — DIAGNOSIS & PERBAIKAN LAYANAN${neutral}"
+baris_teks " Mode: $([ $CEK_ONLY = 1 ] && echo 'Cek (diagnosis saja)' || echo 'Perbaiki') · $(date '+%Y-%m-%d %H:%M:%S')"
+echo -e "${green}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
+ada_error=0
+ok_n=0; fix_n=0; err_n=0
+for unit in $LAYANAN; do
+    systemctl cat "$unit" >/dev/null 2>&1 || continue   # unit tidak terpasang di server ini
+    if sehat "$unit"; then
+        ok_n=$((ok_n + 1))
+        printf -v baris_unit " ${green}✓${neutral} ${white}%-20s${neutral} : ${green}Normal${neutral}" "$unit"
+        baris_warna "$baris_unit"
+        continue
+    fi
+    ada_error=1
+    printf -v baris_unit " ${red}✗${neutral} ${white}%-20s${neutral} : ${red}Error ($(systemctl is-active "$unit" 2>/dev/null))${neutral}" "$unit"
+    baris_warna "$baris_unit"
+    if [ $CEK_ONLY = 1 ]; then
+        if { [ "$unit" = "nginx" ] || [ "$unit" = "haproxy" ]; } && ! cert_sehat; then
+            baris_teks "  -> (cek) sertifikat terdeteksi tidak valid"
+        fi
+        fcek=$(file_config "$unit")
+        if [ -n "$fcek" ] && [ ! -s "$fcek" ]; then
+            baris_teks "  -> (cek) file $fcek hilang/kosong — akan dicoba berurutan: backup lokal → unduh repo → install ulang"
+        fi
+        hint=$(tes_config "$unit" | grep -iE "error|fail|invalid|emerg|unexpected" | head -1)
+        [ -n "$hint" ] && baris_teks "  -> (cek) config: $hint"
+        err_n=$((err_n + 1))
+        continue
+    fi
+
+    # Tahap 1: restart biasa dulu
+    restart_layanan "$unit"
+    if sehat "$unit"; then
+        baris_teks "  -> restart biasa: BERHASIL, normal lagi"
+        fix_n=$((fix_n + 1))
+        continue
+    fi
+    baris_teks "  -> restart biasa: masih error, lanjut diagnosis..."
+
+    # Tahap 2: diagnosis penyebab + eksekusi perbaikan, lalu restart lagi
+    diagnosis_eksekusi "$unit"
+    restart_layanan "$unit"
+    if sehat "$unit"; then
+        baris_teks "  -> hasil akhir: NORMAL lagi setelah perbaikan"
+        fix_n=$((fix_n + 1))
+    else
+        baris_teks "  -> hasil akhir: MASIH ERROR — perlu cek manual: systemctl status $unit / journalctl -u $unit"
+        err_n=$((err_n + 1))
+    fi
+done
+echo -e "${green}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
+if [ $CEK_ONLY = 1 ]; then
+    printf -v ringkasan " Ringkasan (cek): %s normal · %s error · tanpa perubahan" "$ok_n" "$err_n"
+else
+    printf -v ringkasan " Ringkasan: %s normal · %s diperbaiki · %s masih error" "$ok_n" "$fix_n" "$err_n"
+fi
+baris_warna "$ringkasan"
+echo -e "${green}╚═══════════════════════════════════════════════════════════════════════╝${neutral}"
+exit 0
