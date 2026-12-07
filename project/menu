@@ -324,6 +324,7 @@ display_menu() {
     echo -e "${cyan}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
     echo -e "${cyan}║${neutral}$(padto 23 " ${white}NGINX   : $(cek_status nginx)")${cyan}║${neutral}$(padto 23 " ${white}SSH/OVPN : $(cek_status ssh)")${cyan}║${neutral}$(padto 23 " ${white}DROPBEAR : $(cek_status dropbear)")${cyan}║${neutral}"
     echo -e "${cyan}║${neutral}$(padto 23 " ${white}HAPROXY : $(cek_status haproxy)")${cyan}║${neutral}$(padto 23 " ${white}XRAY     : $(cek_status vmess@config)")${cyan}║${neutral}$(padto 23 " ${white}PANEL    : $(cek_status fst-api)")${cyan}║${neutral}"
+    echo -e "${cyan}║${neutral}$(padto 23 " ${white}SLOWDNS  : $(cek_status sc-klmpk-slowdns)")${cyan}║${neutral}$(padto 23 "")${cyan}║${neutral}$(padto 23 "")${cyan}║${neutral}"
     echo -e "${cyan}╚═══════════════════════════════════════════════════════════════════════╝${neutral}"
     echo -e ""
 
@@ -578,7 +579,8 @@ def tampil():
         vars_ = baca_vars()
         svc = {nama: aktif(unit) for nama, unit in [
             ("NGINX", "nginx"), ("SSH/OVPN", "ssh"), ("DROPBEAR", "dropbear"),
-            ("HAPROXY", "haproxy"), ("XRAY", "vmess@config"), ("PANEL", "fst-api")]}
+            ("HAPROXY", "haproxy"), ("XRAY", "vmess@config"), ("PANEL", "fst-api"),
+            ("SLOWDNS", "sc-klmpk-slowdns")]}
         akun = {
             "SSH": hitung_db("/etc/ssh/.ssh.db"),
             "VMESS": hitung_db("/etc/xray/vmess/.vmess.db"),
@@ -625,6 +627,7 @@ def tampil():
         st.add_column()
     st.add_row("NGINX", status_str(svc["NGINX"]), "SSH/OVPN", status_str(svc["SSH/OVPN"]), "DROPBEAR", status_str(svc["DROPBEAR"]))
     st.add_row("HAPROXY", status_str(svc["HAPROXY"]), "XRAY", status_str(svc["XRAY"]), "PANEL", status_str(svc["PANEL"]))
+    st.add_row("SLOWDNS", status_str(svc["SLOWDNS"]), "", "", "", "")
     console.print(Panel(st, title="[bold]STATUS LAYANAN[/]", border_style="cyan"))
 
     ak = Table(show_header=False, box=None, padding=(0, 2))
