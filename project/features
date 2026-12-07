@@ -125,7 +125,7 @@ services=(
 "ws" "dropbear" "nginx" "haproxy"
 "vmess@config" "vless@config" "trojan@config" "shadowsocks@config" "xray"
 "openvpn@server-tcp" "openvpn@server-udp"
-"badvpn" "udp" "fst-api" "limitip" "limitquota"
+"badvpn" "udp" "fst-api" "limitip" "limitquota" "sc-klmpk-slowdns"
 )
 for service in "${services[@]}"; do
 if ! systemctl cat "$service" >/dev/null 2>&1; then
@@ -196,8 +196,10 @@ return
 # asli VPS default SG 213.163.205.249 (ss -tlnp, 2026-12-05).
 # Tampilan MENYESUAIKAN isi VPS: hanya port yang benar-benar LISTEN yang
 # tampil. Layanan yang tidak ada / tidak jalan tidak muncul sama sekali.
-# SENGAJA tidak ada baris DNS/port 53: tabel ini hanya layanan TCP standar.
+# Port UDP SlowDNS (5300) ditampilkan lewat _ip_row_udp; UDP 53 sendiri
+# tidak punya socket (di-REDIRECT iptables ke 5300), jadi tidak muncul di ss.
 _IP_SS=""
+_IP_UDP=""
 _ip_pad() {
     local w=$1; shift
     local s="$*"
@@ -219,9 +221,21 @@ _ip_row() {
     printf -v plain '  • %-5s %-3s %s' "$port" "TCP" "$services"
     _ip_line "$plain"
 }
+_ip_on_udp() {
+    [ -z "$_IP_UDP" ] && return 0
+    printf '%s\n' "$_IP_UDP" | awk '{print $4}' | grep -qE ":$1\$"
+}
+_ip_row_udp() {
+    local port="$1" services="$2"
+    _ip_on_udp "$port" || return 0
+    local plain
+    printf -v plain '  • %-5s %-3s %s' "$port" "UDP" "$services"
+    _ip_line "$plain"
+}
 info_port() {
 clear
 _IP_SS=$(ss -tlnH 2>/dev/null)
+_IP_UDP=$(ss -ulnH 2>/dev/null)
 echo -e "${orange}╔═══════════════════════════════════════════════════════════════════════╗${neutral}"
 echo -e "${orange}║                         ${green}INFORMASI PORT (LIVE)${orange}                         ║${neutral}"
 echo -e "${orange}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
@@ -239,6 +253,7 @@ _ip_row 1013  "Nginx gRPC"
 _ip_row 10015 "SSH WebSocket"
 _ip_row 10019 "Panel FST"
 _ip_row 10020 "Nginx Web"
+_ip_row_udp 5300 "SlowDNS (dnstt-server, UDP 53 di-redirect ke sini)"
 echo -e "${orange}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
 _ip_line "  Hanya port yang sedang LISTEN yang ditampilkan"
 _ip_line "  LISTEN belum tentu tembus dari internet (firewall provider)"
@@ -549,6 +564,7 @@ service_info=(
 "Xray vless" "$(check_status vless@config)"
 "Xray trojan" "$(check_status trojan@config)"
 "Xray SSocks" "$(check_status shadowsocks@config)"
+"SlowDNS" "$(check_status sc-klmpk-slowdns)"
 )
 for ((i = 0; i < ${#service_info[@]}; i += 2)); do
 print_info "${service_info[i]}" "${service_info[i + 1]}"
