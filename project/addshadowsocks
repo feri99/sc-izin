@@ -18,6 +18,7 @@ date=$(date +"%Y-%m-%d" -d "$srv_date")
 ip_url="https://ip.yha.my.id/ip"
 city=$(cat /etc/xray/city 2>/dev/null || echo "Unknown city")
 pubkey=$(cat /etc/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
+ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "NS domain not set")
 domain=$(cat /etc/xray/domain 2>/dev/null || hostname -f)
 uuid=$(cat /proc/sys/kernel/random/uuid)
 password=$(openssl rand -base64 16)
@@ -476,6 +477,7 @@ echo -e "Password     : ${password}"
 echo -e "WS Path      : /whatever/ss-ws"
 echo -e "ServiceName  : ss-grpc"
 echo -e "Public Key   : ${pubkey}"
+echo -e "NS Domain    : ${ns_domain}"
 echo -e "══════════════════════════════════════════════════════════════════════"
 echo -e "SS WS Link   : ${ss_link_ws}"
 echo -e "══════════════════════════════════════════════════════════════════════"
@@ -500,6 +502,7 @@ echo -e "Expires On   : ${exp}"
   echo "WS Path      : /whatever/ss-ws"
   echo "ServiceName  : ss-grpc"
   echo "Public Key   : ${pubkey}"
+  echo "NS Domain    : ${ns_domain}"
   echo "══════════════════════════════════════════════════════════════════════"
   echo "SS WS Link   : ${ss_link_ws}"
   echo "══════════════════════════════════════════════════════════════════════"
@@ -525,6 +528,7 @@ echo -e "Password     : ${password}"
 echo -e "WS Path      : /whatever/ss-ws"
 echo -e "ServiceName  : ss-grpc"
 echo -e "Public Key   : ${pubkey}"
+echo -e "NS Domain    : ${ns_domain}"
 echo -e "══════════════════════════════════════════════════════════════════════"
 echo -e "SS WS Link   : ${ss_link_ws}"
 echo -e "══════════════════════════════════════════════════════════════════════"

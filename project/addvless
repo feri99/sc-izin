@@ -18,6 +18,7 @@ date=$(date +"%Y-%m-%d" -d "$srv_date")
 ip_url="https://ip.yha.my.id/ip"
 city=$(cat /etc/xray/city 2>/dev/null || echo "Unknown city")
 pubkey=$(cat /etc/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
+ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "NS domain not set")
 domain=$(cat /etc/xray/domain 2>/dev/null || hostname -f)
 
 clear
@@ -407,6 +408,7 @@ echo "### ${user} ${exp} ${uuid}" >>"$db_file"
     echo "servicename  : vless-grpc"
     echo "user_id      : ${uuid}"
     echo "public_key   : ${pubkey}"
+    echo "ns_domain    : ${ns_domain}"
     echo "══════════════════════════════════════════════════════════════════════"
     echo "tls_link     : ${vless_tls}"
     echo "══════════════════════════════════════════════════════════════════════"
@@ -439,6 +441,7 @@ echo -e "Path         : /whatever/vless "
 echo -e "ServiceName  : vless-grpc"
 echo -e "User ID      : ${uuid}"
 echo -e "Public Key   : ${pubkey}"
+echo -e "NS Domain    : ${ns_domain}"
 echo -e "══════════════════════════════════════════════════════════════════════"
 echo -e "TLS Link    : ${vless_tls}"
 echo -e "══════════════════════════════════════════════════════════════════════"
