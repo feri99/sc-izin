@@ -125,7 +125,7 @@ services=(
 "ws" "dropbear" "nginx" "haproxy"
 "vmess@config" "vless@config" "trojan@config" "shadowsocks@config" "xray"
 "openvpn@server-tcp" "openvpn@server-udp"
-"badvpn" "udp" "fst-api" "limitip" "limitquota" "sc-klmpk-slowdns"
+"badvpn" "udp" "fst-api" "limitip" "limitquota" "sc-klmpk-slowdns" "slowdns"
 )
 for service in "${services[@]}"; do
 if ! systemctl cat "$service" >/dev/null 2>&1; then
@@ -254,6 +254,7 @@ _ip_row 10015 "SSH WebSocket"
 _ip_row 10019 "Panel FST"
 _ip_row 10020 "Nginx Web"
 _ip_row_udp 5300 "SlowDNS (dnstt-server, UDP 53 di-redirect ke sini)"
+_ip_row_udp 5301 "SlowDNS HC (loopback, via relay dnstt-server)"
 echo -e "${orange}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
 _ip_line "  Hanya port yang sedang LISTEN yang ditampilkan"
 _ip_line "  LISTEN belum tentu tembus dari internet (firewall provider)"
@@ -565,6 +566,7 @@ service_info=(
 "Xray trojan" "$(check_status trojan@config)"
 "Xray SSocks" "$(check_status shadowsocks@config)"
 "SlowDNS" "$(check_status sc-klmpk-slowdns)"
+"SlowDNS HC" "$(check_status slowdns)"
 )
 for ((i = 0; i < ${#service_info[@]}; i += 2)); do
 print_info "${service_info[i]}" "${service_info[i + 1]}"

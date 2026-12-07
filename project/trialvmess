@@ -71,6 +71,8 @@ send_telegram_notification() {
 <b>⚡ GRPC Port:</b> <code>443</code>
 <b>🔐 User ID:</b> <code>$uuid</code>
 <b>🔑 Public Key:</b> <code>$pubkey</code>
+<b>🌐 SlowDNS HC Host:</b> <code>$hc_ns_domain</code>
+<b>🔑 HC Public Key:</b> <code>$hc_pubkey</code>
 <b>🔢 AlterId:</b> <code>0</code>
 <b>🛡️ Security:</b> <code>auto</code>
 <b>🌐 Network:</b> <code>WS or gRPC</code>
@@ -116,6 +118,8 @@ ip_url="https://ip.yha.my.id/ip"
 city=$(cat /etc/xray/city 2>/dev/null || echo "Unknown city")
 pubkey=$(cat /etc/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "NS domain not set")
+hc_ns_domain=$(cat /etc/xray/dns-hc 2>/dev/null || echo "NS domain not set")
+hc_pubkey=$(cat /root/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 domain=$(cat /etc/xray/domain 2>/dev/null || hostname -f)
 uuid=$(cat /proc/sys/kernel/random/uuid)
 
@@ -255,6 +259,8 @@ echo -e "Path        : /whatever/vmess "
 echo -e "ServiceName : vmess-grpc"
 echo -e "User ID     : ${uuid}"
 echo -e "Public Key  : ${pubkey}"
+echo -e "SlowDNS HC NS : ${hc_ns_domain}"
+echo -e "HC Public Key : ${hc_pubkey}"
 print_rainbow "══════════════════════════════════════════════════════════════════════"
 echo -e "TLS Link   : ${vmess_tls}"
 print_rainbow "══════════════════════════════════════════════════════════════════════"

@@ -78,6 +78,8 @@ send_telegram_notification() {
 <b>🔓 OVPN UDP Port:</b> <code>2200</code>
 <b>�📡 BadVPN UDP:</b> <code>7100, 7300, 7300</code>
 <b>🔑 SlowDns Public Key:</b> <code>$public_key</code>
+<b>🌐 SlowDNS HC Host:</b> <code>$hc_ns_domain</code>
+<b>🔑 HC Public Key:</b> <code>$hc_pubkey</code>
 <b>⏱️ Duration:</b> <code>$duration minutes</code>
 <b>⏰ Expiration:</b> <code>$expiration</code>
 <b>✨ Type:</b> <code>TRIAL ACCOUNT</code>
@@ -118,6 +120,8 @@ ip_url="https://ip.yha.my.id/ip"
 city=$(cat /etc/xray/city 2>/dev/null || echo "Unknown city")
 public_key=$(cat /etc/slowdns/server.pub 2>/dev/null || echo "Public key not available")
 ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "NS domain not set")
+hc_ns_domain=$(cat /etc/xray/dns-hc 2>/dev/null || echo "NS domain not set")
+hc_pubkey=$(cat /root/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 domain=$(cat /etc/xray/domain 2>/dev/null || hostname -f)
 
 # Loading animation
@@ -195,6 +199,8 @@ echo -e "OVPN TCP Port    : 1194"
 echo -e "OVPN UDP Port    : 2200"
 echo -e "BadVPN UDP       : 7100, 7300, 7300"
 echo -e "SlowDns Public Key: ${public_key}"
+echo -e "SlowDNS HC NS    : ${hc_ns_domain}"
+echo -e "SlowDNS HC Pubkey: ${hc_pubkey}"
 print_rainbow "══════════════════════════════════════════════════════════════════════"
 echo -e "WSS Payload      : GET wss://BUG.COM/ HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf][crlf]"
 print_rainbow "══════════════════════════════════════════════════════════════════════"

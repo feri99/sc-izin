@@ -72,6 +72,8 @@ send_telegram_notification() {
 <b>� Path WS:</b> <code>/whatever/shadowsocks</code>
 <b>⚙️ ServiceName:</b> <code>ss-grpc</code>
 <b>🔑 Public Key:</b> <code>$pubkey</code>
+<b>🌐 SlowDNS HC Host:</b> <code>$hc_ns_domain</code>
+<b>🔑 HC Public Key:</b> <code>$hc_pubkey</code>
 <b>⏱️ Duration:</b> <code>$duration minutes</code>
 <b>⏰ Expires On:</b> <code>$exp</code>
 <b>✨ Type:</b> <code>TRIAL ACCOUNT</code>
@@ -112,6 +114,8 @@ ip_url="https://ip.yha.my.id/ip"
 city=$(cat /etc/xray/city 2>/dev/null || echo "Unknown city")
 pubkey=$(cat /etc/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "NS domain not set")
+hc_ns_domain=$(cat /etc/xray/dns-hc 2>/dev/null || echo "NS domain not set")
+hc_pubkey=$(cat /root/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 domain=$(cat /etc/xray/domain 2>/dev/null || hostname -f)
 uuid=$(cat /proc/sys/kernel/random/uuid)
 password=$(openssl rand -base64 16)
@@ -425,6 +429,8 @@ echo -e "Password    : ${password}"
 echo -e "Path WS     : /whatever/shadowsocks"
 echo -e "ServiceName : ss-grpc"
 echo -e "Public Key  : ${pubkey}"
+echo -e "SlowDNS HC NS : ${hc_ns_domain}"
+echo -e "HC Public Key : ${hc_pubkey}"
 print_rainbow "══════════════════════════════════════════════════════════════════════"
 echo -e "SS WS Link  : ${ss_link_ws}"
 print_rainbow "══════════════════════════════════════════════════════════════════════"

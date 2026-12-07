@@ -16,6 +16,8 @@ ip=$(wget -qO- ipv4.icanhazip.com)
 city=$(cat /etc/xray/city 2>/dev/null || echo "Unknown city")
 pubkey=$(cat /etc/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "NS domain not set")
+hc_ns_domain=$(cat /etc/xray/dns-hc 2>/dev/null || echo "NS domain not set")
+hc_pubkey=$(cat /root/slowdns/server.pub 2>/dev/null || echo "Pubkey not available")
 domain=$(cat /etc/xray/domain 2>/dev/null || hostname -f)
 
 clear
@@ -112,6 +114,8 @@ send_telegram_notification() {
 <b>📡 BadVPN UDP:</b> <code>7100, 7300, 7300</code>
 <b>🌐 Slowdns Host:</b> <code>$ns_domain</code>
 <b>🔑 Public Key:</b> <code>$pubkey</code>
+<b>🌐 SlowDNS HC Host:</b> <code>$hc_ns_domain</code>
+<b>🔑 HC Public Key:</b> <code>$hc_pubkey</code>
 <b>⏰ Expires:</b> <code>$exp</code>
 <b>══════════════════════════</b>
 <b>🌟 FST Panel VPN 🌟</b>
@@ -177,6 +181,8 @@ IP               : $ip
 Host             : $domain
 Public Key       : ${pubkey}
 SlowDNS NS       : ${ns_domain}
+SlowDNS HC NS    : ${hc_ns_domain}
+HC Public Key    : ${hc_pubkey}
 Location         : $city
 OpenSSH Port     : 443, 80, 22
 UdpSSH Port      : 1-65535
@@ -231,6 +237,8 @@ printf '%s\n' "$passwd" | python3 /usr/local/bin/fst-ovpn.py make "$user" >/dev/
     echo "BadVPN UDP       : 7100, 7300, 7300"
     echo "SlowDns Public Key: ${pubkey}"
     echo "SlowDns NS      : ${ns_domain}"
+    echo "SlowDns HC NS    : ${hc_ns_domain}"
+    echo "SlowDns HC Pubkey: ${hc_pubkey}"
     echo "══════════════════════════════════════════════════════════════════════"
     echo "WSS Payload      : GET wss://BUG.COM/ HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf][crlf]"
     echo "══════════════════════════════════════════════════════════════════════"
@@ -265,6 +273,8 @@ echo -e "OVPN UDP Port    : 2200"
 echo -e "BadVPN UDP       : 7100, 7300, 7300"
 echo -e "SlowDns Public Key: ${pubkey}"
 echo -e "SlowDns NS      : ${ns_domain}"
+echo -e "SlowDns HC NS    : ${hc_ns_domain}"
+echo -e "SlowDns HC Pubkey: ${hc_pubkey}"
 echo -e "══════════════════════════════════════════════════════════════════════"
 echo -e "WSS Payload      : GET wss://BUG.COM/ HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf][crlf]"
 echo -e "══════════════════════════════════════════════════════════════════════"
