@@ -902,6 +902,21 @@ def add_ssh():
         **details
     })
 
+def _slowdns_info():
+    """NS domain + pubkey SlowDNS (sumber tunggal: /etc/xray/dns)."""
+    try:
+        with open("/etc/xray/dns") as f:
+            ns_domain = f.read().strip()
+    except:
+        ns_domain = "Not Available"
+    try:
+        with open("/etc/slowdns/server.pub") as f:
+            pubkey = f.read().strip()
+    except:
+        pubkey = "Not Available"
+    return ns_domain, pubkey
+
+
 def _write_proto_txt(proto, user, exp_full, rows, links):
     """Tulis file info akun <proto>-<user>.txt (gaya file SSH) berisi detail
     lengkap + link; kembalikan URL-nya."""
@@ -944,17 +959,7 @@ def _ssh_details(user, passwd, exp_full):
     except:
         city = "Unknown"
     
-    try:
-        with open("/etc/slowdns/server.pub") as f:
-            pubkey = f.read().strip()
-    except:
-        pubkey = "Not Available"
-
-    try:
-        with open("/etc/slowdns/ns-domain") as f:
-            ns_domain = f.read().strip()
-    except:
-        ns_domain = "Not Available"
+    ns_domain, pubkey = _slowdns_info()
     
     # Detail akun SSH
     details = {
@@ -1132,14 +1137,17 @@ def add_xray(protocol):
         non_link = f"trojan://{uid}@{domain}:80?path=%2Fwhatever%2Ftrojan&security=none&host={domain}&type=ws#{user}"
         grpc_link = f"trojan://{uid}@{domain}:443?mode=gun&security=tls&type=grpc&serviceName=trojan-grpc&sni={domain}#{user}"
 
+    ns_domain, pubkey = _slowdns_info()
     link = _write_proto_txt(protocol, user, exp_full,
         [("Username", user), ("UUID", uid), ("Host", domain),
-         ("Port TLS", "443"), ("Port Non-TLS", "80"), ("Port gRPC", "443")],
+         ("Port TLS", "443"), ("Port Non-TLS", "80"), ("Port gRPC", "443"),
+         ("SlowDNS NS", ns_domain), ("SlowDNS Pubkey", pubkey)],
         [("Link TLS", tls_link), ("Link Non-TLS", non_link), ("Link gRPC", grpc_link)])
     return json_response({
         "ok": True, "protocol": protocol, "user": user, "uuid": uid,
         "expired": exp_full, "quota_gb": quota, "ip_limit": ip_limit, "domain": domain,
-        "tls": tls_link, "nontls": non_link, "grpc": grpc_link, "link": link
+        "tls": tls_link, "nontls": non_link, "grpc": grpc_link, "link": link,
+        "slowdns_ns": ns_domain, "slowdns_pubkey": pubkey
     })
 
 @app.route(PREFIX + "/api/vmess", method="POST")
@@ -1217,14 +1225,17 @@ def add_shadowsocks():
     ss_ws = f"ss://{ss_base64}@{domain}:443?plugin=xray-plugin;mux=0;path=/ss-ws;host={domain};tls;network=ws;host={domain}#{user}-WS"
     ss_grpc = f"ss://{ss_base64}@{domain}:443?plugin=xray-plugin;mux=0;serviceName=ss-grpc;host={domain};tls#{user}-gRPC"
 
+    ns_domain, pubkey = _slowdns_info()
     link = _write_proto_txt("shadowsocks", user, exp_full,
         [("Username", user), ("Password", password), ("Method", method),
-         ("Host", domain), ("Port", "443")],
+         ("Host", domain), ("Port", "443"),
+         ("SlowDNS NS", ns_domain), ("SlowDNS Pubkey", pubkey)],
         [("Link WebSocket", ss_ws), ("Link gRPC", ss_grpc)])
     return json_response({
         "ok": True, "protocol": "shadowsocks", "user": user, "password": password,
         "method": method, "expired": exp_full, "quota_gb": quota, "ip_limit": ip_limit,
-        "domain": domain, "ws": ss_ws, "grpc": ss_grpc, "link": link
+        "domain": domain, "ws": ss_ws, "grpc": ss_grpc, "link": link,
+        "slowdns_ns": ns_domain, "slowdns_pubkey": pubkey
     })
 
 # ====================== TRIAL (buat akun singkat) ======================
@@ -1363,15 +1374,18 @@ def _create_trial(proto, days):
             tls_link = f"trojan://{uid}@{domain}:443?path=%2Fwhatever%2Ftrojan&security=tls&host={domain}&type=ws&sni={domain}#{user}"
             non_link = f"trojan://{uid}@{domain}:80?path=%2Fwhatever%2Ftrojan&security=none&host={domain}&type=ws#{user}"
             grpc_link = f"trojan://{uid}@{domain}:443?mode=gun&security=tls&type=grpc&serviceName=trojan-grpc&sni={domain}#{user}"
+        ns_domain, pubkey = _slowdns_info()
         link = _write_proto_txt(proto, user, exp_full,
             [("Username", user), ("UUID", uid), ("Host", domain),
-             ("Port TLS", "443"), ("Port Non-TLS", "80"), ("Port gRPC", "443")],
+             ("Port TLS", "443"), ("Port Non-TLS", "80"), ("Port gRPC", "443"),
+             ("SlowDNS NS", ns_domain), ("SlowDNS Pubkey", pubkey)],
             [("Link TLS", tls_link), ("Link Non-TLS", non_link), ("Link gRPC", grpc_link)])
         return json_response({
             "ok": True, "protocol": proto, "user": user, "uuid": uid,
             "expired": exp_full, "quota_gb": 0, "ip_limit": 1, "domain": domain,
             "tls": tls_link, "nontls": non_link, "grpc": grpc_link,
-            "link": link, "trial": True
+            "link": link, "trial": True,
+            "slowdns_ns": ns_domain, "slowdns_pubkey": pubkey
         })
 
     elif proto == "shadowsocks":
@@ -1395,15 +1409,18 @@ def _create_trial(proto, days):
         ss_base64 = base64.b64encode(f"{method}:{password}".encode()).decode()
         ss_ws = f"ss://{ss_base64}@{domain}:443?plugin=xray-plugin;mux=0;path=/ss-ws;host={domain};tls;network=ws;host={domain}#{user}-WS"
         ss_grpc = f"ss://{ss_base64}@{domain}:443?plugin=xray-plugin;mux=0;serviceName=ss-grpc;host={domain};tls#{user}-gRPC"
+        ns_domain, pubkey = _slowdns_info()
         link = _write_proto_txt("shadowsocks", user, exp_full,
             [("Username", user), ("Password", password), ("Method", method),
-             ("Host", domain), ("Port", "443")],
+             ("Host", domain), ("Port", "443"),
+             ("SlowDNS NS", ns_domain), ("SlowDNS Pubkey", pubkey)],
             [("Link WebSocket", ss_ws), ("Link gRPC", ss_grpc)])
         return json_response({
             "ok": True, "protocol": "shadowsocks", "user": user, "password": password,
             "method": method, "expired": exp_full, "quota_gb": 0, "ip_limit": 1,
             "domain": domain, "ws": ss_ws, "grpc": ss_grpc,
-            "link": link, "trial": True
+            "link": link, "trial": True,
+            "slowdns_ns": ns_domain, "slowdns_pubkey": pubkey
         })
 
     return json_response({"ok": False, "msg": "Protocol tidak dikenal"}, 400)
@@ -2261,6 +2278,8 @@ function formatLinks(j){
     h += '<div class="link-box"><b>' + escapeHTML(label) + '</b><br>' + escapeHTML(val) + '</div>';
     h += '<button type="button" class="copy" data-copy="' + encodeURIComponent(val) + '">Copy ' + escapeHTML(label) + '</button>';
   }
+  add("SlowDNS NS", j.slowdns_ns);
+  add("SlowDNS Pubkey", j.slowdns_pubkey);
   add("TLS", j.tls);
   add("Non-TLS", j.nontls);
   add("gRPC", j.grpc);
@@ -2311,7 +2330,10 @@ function sshDetailHTML(j){
   h += '<b>OVPN SSL:</b> ' + escapeHTML(j.ovpn_ssl) + '<br>';
   h += '<b>OVPN TCP:</b> ' + escapeHTML(j.ovpn_tcp) + '<br>';
   h += '<b>OVPN UDP:</b> ' + escapeHTML(j.ovpn_udp) + '<br>';
-  h += '<b>BadVPN UDP:</b> ' + escapeHTML(j.badvpn) + '<br><br>';
+  h += '<b>BadVPN UDP:</b> ' + escapeHTML(j.badvpn) + '<br>';
+  if(j.slowdns_ns) h += '<b>SlowDNS NS:</b> ' + escapeHTML(j.slowdns_ns) + '<br>';
+  if(j.slowdns_pubkey) h += '<b>SlowDNS Pubkey:</b> ' + escapeHTML(j.slowdns_pubkey) + '<br>';
+  h += '<br>';
 
   h += '<b>WSS Payload:</b><br><code>' + escapeHTML(j.wss_payload) + '</code><br><br>';
 
@@ -2897,6 +2919,8 @@ button.is-loading:before{content:"";width:16px;height:16px;border:2px solid rgba
           if(j.method)h+="<b>Metode:</b> "+esc(j.method)+"<br>";
           h+="<b>Host:</b> "+esc(j.domain)+"<br>";
           h+="<b>Expired:</b> "+esc(j.expired)+"<br>";
+          if(j.slowdns_ns)h+="<b>SlowDNS NS:</b> "+esc(j.slowdns_ns)+"<br>";
+          if(j.slowdns_pubkey)h+="<b>SlowDNS Pubkey:</b> "+esc(j.slowdns_pubkey)+"<br>";
           if(j.openssh){
             h+="<b>IP:</b> "+esc(j.ip)+"<br>";
             h+="<b>Location:</b> "+esc(j.location)+"<br>";
