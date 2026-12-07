@@ -949,6 +949,12 @@ def _ssh_details(user, passwd, exp_full):
             pubkey = f.read().strip()
     except:
         pubkey = "Not Available"
+
+    try:
+        with open("/etc/slowdns/ns-domain") as f:
+            ns_domain = f.read().strip()
+    except:
+        ns_domain = "Not Available"
     
     # Detail akun SSH
     details = {
@@ -968,6 +974,8 @@ def _ssh_details(user, passwd, exp_full):
         "ovpn_tcp": "443",
         "ovpn_udp": "2200",
         "badvpn": "7100, 7200, 7300",
+        "slowdns_ns": ns_domain,
+        "slowdns_pubkey": pubkey,
         "wss_payload": (
             f"GET wss://BUG.COM/ HTTP/1.1[crlf]"
             f"Host: {domain}[crlf]"
@@ -998,6 +1006,8 @@ OVPN SSL Port    : 443
 OVPN TCP Port    : 443
 OVPN UDP Port    : 2200
 BadVPN UDP       : 7100, ,7200, 7300
+SlowDNS NS       : {ns_domain}
+SlowDNS Pubkey   : {pubkey}
 ════════════════════════════════════════════
 WSS Payload:
 {details["wss_payload"]}
