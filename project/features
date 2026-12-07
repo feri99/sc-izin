@@ -275,11 +275,86 @@ sys.exit(1)
 PYEOF2
 }
 
+change_ns_domain() {
+clear
+echo -e "${orange}╔═══════════════════════════════════════════════════════════════════════╗${neutral}"
+echo -e "${orange}║                        ${green}GANTI DOMAIN NS SLOWDNS     ${orange}                   ║${neutral}"
+echo -e "${orange}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
+echo -e ""
+current_ns=$(cat /etc/xray/dns 2>/dev/null || echo "")
+if [ -n "$current_ns" ]; then
+echo -e "  NS domain saat ini: ${green}$current_ns${neutral}"
+else
+echo -e "  ${yellow}NS domain belum dipasang (SlowDNS belum terpasang / belum diisi).${neutral}"
+fi
+echo -e ""
+read -p "  Masukkan NS Domain Baru: " new_ns
+if [ -z "$new_ns" ]; then
+echo -e "  ${red}Error: NS domain tidak boleh kosong${neutral}"
+read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali"
+return 1
+fi
+if [ "$new_ns" = "$current_ns" ]; then
+echo -e "\n  ${yellow}NS domain sama dengan yang sekarang, tidak ada perubahan.${neutral}"
+read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali ke menu"
+return 0
+fi
+echo "$new_ns" > /etc/xray/dns
+if [ $? -ne 0 ]; then
+echo -e "\n${red}Gagal menulis /etc/xray/dns${neutral}"
+read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali"
+return 1
+fi
+# Sinkron: service SlowDNS baca NS domain dari /etc/xray/dns saat start
+# (lewat wrapper slowdns-run), jadi cukup restart service — tanpa edit unit.
+if systemctl list-unit-files 2>/dev/null | grep -q "^sc-klmpk-slowdns.service"; then
+echo -e "\n  ${green}Merestart service SlowDNS...${neutral}"
+systemctl restart sc-klmpk-slowdns.service
+sleep 2
+if systemctl is-active --quiet sc-klmpk-slowdns.service; then
+echo -e "  ${green}Service SlowDNS aktif dengan NS domain baru.${neutral}"
+else
+echo -e "  ${red}Service SlowDNS gagal start! Cek: journalctl -u sc-klmpk-slowdns -n 50${neutral}"
+read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali"
+return 1
+fi
+else
+echo -e "\n  ${yellow}Service SlowDNS belum terpasang di VPS ini — NS domain tersimpan, service akan memakainya saat SlowDNS dipasang.${neutral}"
+fi
+server_ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+[ -z "$server_ip" ] && server_ip=$(curl -s --connect-timeout 8 https://ipv4.icanhazip.com)
+ns_ip=$(getent ahosts "$new_ns" 2>/dev/null | awk '{print $1}' | grep -m1 -E '^[0-9]+\.[0-9]+\.' || true)
+if [ -n "$ns_ip" ] && [ "$ns_ip" != "$server_ip" ]; then
+echo -e "  ${yellow}Peringatan: $new_ns saat ini mengarah ke $ns_ip (bukan IP VPS $server_ip). Periksa A record-nya.${neutral}"
+elif [ -z "$ns_ip" ]; then
+echo -e "  ${yellow}Peringatan: $new_ns belum bisa diresolve (A record belum ada / belum propagasi).${neutral}"
+fi
+echo -e "\n  ${green}Success: NS domain diubah ke $new_ns${neutral}"
+echo -e "  ${yellow}Pastikan record DNS ini ada di Cloudflare (NS tidak butuh sertifikat):${neutral}"
+echo -e "    A  $new_ns  ->  $server_ip"
+echo -e "    NS $new_ns  ->  $new_ns"
+echo -e "${orange}─────────────────────────────────────────${neutral}"
+read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali ke menu"
+}
+
 change_domain() {
 clear
 echo -e "${orange}╔═══════════════════════════════════════════════════════════════════════╗${neutral}"
 echo -e "${orange}║                           ${green}GANTI DOMAIN SERVER      ${orange}                   ║${neutral}"
 echo -e "${orange}╠═══════════════════════════════════════════════════════════════════════╣${neutral}"
+echo -e ""
+echo -e "  Domain utama saat ini: ${green}$(cat /etc/xray/domain 2>/dev/null)${neutral}"
+echo -e "  NS domain saat ini  : ${green}$(cat /etc/xray/dns 2>/dev/null || echo "belum dipasang")${neutral}"
+echo -e ""
+echo -e "  [1] Domain Utama (butuh sertifikat SSL)"
+echo -e "  [2] Domain NS SlowDNS (tanpa sertifikat)"
+echo -e ""
+read -p "  Pilih [1/2] (default 1): " domain_choice
+case "$domain_choice" in
+  2) change_ns_domain; return $? ;;
+  1|"") ;;
+  *) echo -e "  ${red}Pilihan tidak valid${neutral}"; read -n 1 -s -r -p "Tekan sembarang tombol untuk kembali"; return 1 ;;
+esac
 echo -e ""
 read -p "  Masukkan Domain Baru: " new_domain
 if [ -z "$new_domain" ]; then
