@@ -29,6 +29,7 @@ wget -q -O checktrojan "https://raw.githubusercontent.com/feri99/sc-izin/refs/he
 wget -q -O checkvless "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checkvless"
 wget -q -O checkvmess "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checkvmess"
 wget -q -O fst-ipcheck "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/fst-ipcheck"
+wget -q -O /etc/fst-api-url "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/domain-api"
 
 wget -q -O dellshadowsocks  "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/dellshadowsocks"
 wget -q -O dellssh "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/dellssh"
