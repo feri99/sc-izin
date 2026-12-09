@@ -9,16 +9,17 @@
 #                          gerbang lisensi di menu utama).
 # - Server lisensi tidak terjangkau -> fallback ke state lokal.
 # Exit 0 = boleh masuk. fst-license TIDAK melewati pemeriksaan ini.
-API_DEFAULT="https://ip.vstore.tech"
 API_URL_FILE="/etc/fst-api-url"
 DOMAIN_API_SRC="https://raw.githubusercontent.com/feri99/sc-izin/main/domain-api"
-API="$API_DEFAULT"
+API=""
 
-# Basis URL API dibaca dari /etc/fst-api-url (diisi installer dari
-# domain-api di repo). Isi file harus terlihat seperti https?://host,
-# bila tidak valid pakai default. Sebelum memanggil API, coba refresh
+# Basis URL API HANYA dari /etc/fst-api-url (diisi installer dari
+# domain-api di repo). Tidak ada default hardcoded. Isi file harus
+# terlihat seperti https?://host. Sebelum memanggil API, coba refresh
 # file itu dari repo (best-effort, timeout keras 5 detik); bila fetch
 # gagal atau isinya tidak valid, pakai isi file lokal terakhir.
+# Kalau file tidak ada dan refresh gagal, API kosong dan cek jatuh
+# ke fallback state lokal.
 api_url_valid() {
     printf '%s' "$1" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/.*)?$'
 }
