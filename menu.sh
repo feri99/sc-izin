@@ -28,7 +28,12 @@ wget -q -O fst "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main
 wget -q -O checktrojan "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checktrojan"
 wget -q -O checkvless "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checkvless"
 wget -q -O checkvmess "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checkvmess"
-wget -q -O fst-ipcheck "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/fst-ipcheck"
+case "$(uname -m)" in
+    x86_64) FST_ARCH=amd64 ;;
+    aarch64) FST_ARCH=arm64 ;;
+    *) FST_ARCH=amd64 ;;
+esac
+wget -q -O fst-ipcheck "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/fst-ipcheck-$FST_ARCH"
 wget -q -O /etc/fst-api-url "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/domain-api"
 
 wget -q -O dellshadowsocks  "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/dellshadowsocks"
