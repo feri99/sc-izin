@@ -28,6 +28,7 @@ wget -q -O fst "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main
 wget -q -O checktrojan "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checktrojan"
 wget -q -O checkvless "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checkvless"
 wget -q -O checkvmess "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/checkvmess"
+wget -q -O fst-ipcheck "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/fst-ipcheck"
 
 wget -q -O dellshadowsocks  "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/dellshadowsocks"
 wget -q -O dellssh "https://raw.githubusercontent.com/feri99/sc-izin/refs/heads/main/project/dellssh"
@@ -80,6 +81,7 @@ chmod +x checktrojan
 chmod +x checkvless
 chmod +x checkvmess
 chmod +x checkshadowsocks
+chmod +x fst-ipcheck
 
 chmod +x dellshadowsocks
 chmod +x dellssh
